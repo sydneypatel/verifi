@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { cleanUsername, createAccount, sendCode, signInWithPassword, verifyCode } from '../account';
+import { createAccount, sendCode, setPassword, signInWithPassword, verifyCode } from '../account';
 import { BackButton, TopBar } from './ui';
 
 interface AccountProps {
-  /** The signed-in username (or email, for older email-code accounts), or null for a guest. */
+  /** The signed-in email, or null for a guest. */
   email: string | null;
   onBack: () => void;
   onSignOut: () => void;
 }
 
 const RESEND_AFTER_S = 60;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INPUT = 'h-12 w-full rounded-xl border border-dash bg-surface px-3 text-base text-ink placeholder:text-muted';
+const PRIMARY = 'h-12 cursor-pointer rounded-xl bg-primary text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-60';
 
 export function Account({ email, onBack, onSignOut }: AccountProps) {
   return (
@@ -20,6 +23,42 @@ export function Account({ email, onBack, onSignOut }: AccountProps) {
       />
       <div className="flex flex-1 flex-col gap-5 px-5 pt-6 pb-6">{email ? <SignedIn email={email} onSignOut={onSignOut} /> : <SignIn />}</div>
     </>
+  );
+}
+
+function ErrorBox({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="rounded-lg bg-contra-soft px-3 py-2 text-sm font-medium text-contra">
+      {error}
+    </p>
+  );
+}
+
+/** A password field with a Show/Hide button. */
+function PasswordInput({ id, value, onChange, autoComplete, placeholder }: { id: string; value: string; onChange: (v: string) => void; autoComplete: string; placeholder?: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={show ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`${INPUT} pr-16`}
+      />
+      <button
+        type="button"
+        onClick={() => setShow((v) => !v)}
+        aria-pressed={show}
+        aria-label={show ? 'Hide password' : 'Show password'}
+        className="absolute inset-y-0 right-0 min-w-14 cursor-pointer px-3 text-sm font-semibold text-teal-dark"
+      >
+        {show ? 'Hide' : 'Show'}
+      </button>
+    </div>
   );
 }
 
@@ -46,13 +85,15 @@ function SignedIn({ email, onSignOut }: { email: string; onSignOut: () => void }
         </p>
       </section>
 
+      <SetPassword />
+
       <div className="mt-auto flex flex-col gap-2">
         {confirming ? (
           <>
             <p className="text-center text-[13px] leading-normal text-body">
               This removes your history and tickers from this device. They stay in your account.
             </p>
-            <button type="button" onClick={onSignOut} className="h-12 cursor-pointer rounded-xl bg-primary text-base font-bold text-white">
+            <button type="button" onClick={onSignOut} className={PRIMARY}>
               Sign out
             </button>
             <button type="button" onClick={() => setConfirming(false)} className="h-11 cursor-pointer text-sm font-semibold text-body">
@@ -69,6 +110,169 @@ function SignedIn({ email, onSignOut }: { email: string; onSignOut: () => void }
           </button>
         )}
       </div>
+    </>
+  );
+}
+
+/** Set or change the password: how accounts made with a code add one, and how a forgotten password is replaced. */
+function SetPassword() {
+  const [open, setOpen] = useState(false);
+  const [password, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="min-h-11 cursor-pointer self-start text-sm font-semibold text-teal-dark">
+        {saved ? 'Password saved. Change it again' : 'Set or change your password'}
+      </button>
+    );
+  }
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await setPassword(password);
+      setSaved(true);
+      setOpen(false);
+      setPw('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save the password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label htmlFor="new-password" className="text-[13px] font-semibold text-body">
+        New password
+      </label>
+      <PasswordInput id="new-password" value={password} onChange={setPw} autoComplete="new-password" placeholder="At least 8 characters" />
+      <ErrorBox error={error} />
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy || !password} className={`${PRIMARY} flex-1`}>
+          {busy ? 'Saving…' : 'Save password'}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="h-12 cursor-pointer px-4 text-sm font-semibold text-body">
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SignIn() {
+  const [method, setMethod] = useState<'password' | 'code'>('password');
+  return method === 'password' ? <PasswordSignIn onUseCode={() => setMethod('code')} /> : <CodeSignIn onUsePassword={() => setMethod('password')} />;
+}
+
+function PasswordSignIn({ onUseCode }: { onUseCode: () => void }) {
+  const [mode, setMode] = useState<'signin' | 'create'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const creating = mode === 'create';
+
+  async function submit() {
+    const address = email.trim().toLowerCase();
+    if (!EMAIL.test(address)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setError('Enter your password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      // On success the app sees the new session and takes over from here.
+      if (creating) await createAccount(address, password);
+      else await signInWithPassword(address, password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't sign you in.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <h1 className="text-[26px] leading-tight font-extrabold tracking-[-0.02em] text-navy">
+          {creating ? 'Create an account' : 'Keep your checks on every device'}
+        </h1>
+        <p className="text-[15px] leading-normal text-body">{creating ? 'Use your email and pick a password.' : 'Sign in with your email and password.'}</p>
+      </div>
+
+      <div role="tablist" aria-label="Sign in or create an account" className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1 ring-1 ring-line">
+        {(['signin', 'create'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="tab"
+            aria-selected={mode === m}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+            className={`h-10 cursor-pointer rounded-lg text-sm font-semibold ${mode === m ? 'bg-primary text-white' : 'text-body'}`}
+          >
+            {m === 'signin' ? 'Sign in' : 'Create account'}
+          </button>
+        ))}
+      </div>
+
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label htmlFor="email" className="text-[13px] font-semibold text-body">
+          Email
+        </label>
+        <input
+          id="email"
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          className={INPUT}
+        />
+        <label htmlFor="password" className="text-[13px] font-semibold text-body">
+          Password
+        </label>
+        <PasswordInput
+          id="password"
+          value={password}
+          onChange={setPw}
+          autoComplete={creating ? 'new-password' : 'current-password'}
+          placeholder={creating ? 'At least 8 characters' : ''}
+        />
+        <ErrorBox error={error} />
+        <button type="submit" disabled={busy || !email.trim() || !password} className={PRIMARY}>
+          {busy ? (creating ? 'Creating…' : 'Signing in…') : creating ? 'Create account' : 'Sign in'}
+        </button>
+      </form>
+
+      <button type="button" onClick={onUseCode} className="min-h-11 cursor-pointer text-sm font-semibold text-body">
+        Forgot your password, or never set one? Email me a code
+      </button>
+      <p className="mt-auto text-center text-xs leading-relaxed text-muted">You never need an account to check a post. We only use your email to sign you in.</p>
     </>
   );
 }
@@ -137,7 +341,7 @@ function CodeSignIn({ onUsePassword }: { onUsePassword: () => void }) {
       <>
         <div className="flex flex-col gap-2">
           <h1 className="text-[26px] leading-tight font-extrabold tracking-[-0.02em] text-navy">Keep your checks on every device</h1>
-          <p className="text-[15px] leading-normal text-body">For accounts made with an email. We'll send you a code.</p>
+          <p className="text-[15px] leading-normal text-body">We'll email you a code. Use this if you forgot your password.</p>
         </div>
         <form
           className="flex flex-col gap-3"
@@ -170,7 +374,7 @@ function CodeSignIn({ onUsePassword }: { onUsePassword: () => void }) {
           </button>
         </form>
         <button type="button" onClick={onUsePassword} className="min-h-11 cursor-pointer text-sm font-semibold text-teal-dark">
-          Use a username and password instead
+          Use a password instead
         </button>
         <p className="mt-auto text-center text-xs leading-relaxed text-muted">
           You never need an account to check a post. We only use your email to sign you in.
@@ -237,141 +441,6 @@ function CodeSignIn({ onUsePassword }: { onUsePassword: () => void }) {
         </button>
       </div>
       <p className="text-xs leading-relaxed text-muted">Not there? Check spam. The code expires in an hour.</p>
-    </>
-  );
-}
-
-function SignIn() {
-  const [method, setMethod] = useState<'password' | 'code'>('password');
-  return method === 'password' ? <PasswordSignIn onUseCode={() => setMethod('code')} /> : <CodeSignIn onUsePassword={() => setMethod('password')} />;
-}
-
-function PasswordSignIn({ onUseCode }: { onUseCode: () => void }) {
-  const [mode, setMode] = useState<'signin' | 'create'>('signin');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const creating = mode === 'create';
-
-  async function submit() {
-    const name = cleanUsername(username);
-    if (!name) {
-      setError('Usernames are 3-20 letters, numbers, dots or underscores.');
-      return;
-    }
-    if (!password) {
-      setError('Enter your password.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      // On success the app sees the new session and takes over from here.
-      if (creating) await createAccount(name, password);
-      else await signInWithPassword(name, password);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't sign you in.");
-      setBusy(false);
-    }
-  }
-
-  const switchMode = (next: 'signin' | 'create') => {
-    setMode(next);
-    setError(null);
-  };
-
-  return (
-    <>
-      <div className="flex flex-col gap-2">
-        <h1 className="text-[26px] leading-tight font-extrabold tracking-[-0.02em] text-navy">
-          {creating ? 'Create an account' : 'Keep your checks on every device'}
-        </h1>
-        <p className="text-[15px] leading-normal text-body">
-          {creating ? 'Pick a username and password. No email needed.' : 'Sign in with your username and password.'}
-        </p>
-      </div>
-
-      <div role="tablist" aria-label="Sign in or create an account" className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1 ring-1 ring-line">
-        {(['signin', 'create'] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            onClick={() => switchMode(m)}
-            className={`h-10 cursor-pointer rounded-lg text-sm font-semibold ${mode === m ? 'bg-primary text-white' : 'text-body'}`}
-          >
-            {m === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
-        ))}
-      </div>
-
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <label htmlFor="username" className="text-[13px] font-semibold text-body">
-          Username
-        </label>
-        <input
-          id="username"
-          autoComplete="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          maxLength={20}
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="e.g. sydney.p"
-          className="h-12 rounded-xl border border-dash bg-surface px-3 text-base text-ink placeholder:text-muted"
-        />
-        <label htmlFor="password" className="text-[13px] font-semibold text-body">
-          Password
-        </label>
-        <div className="relative">
-          <input
-            id="password"
-            type={showPassword ? 'text' : 'password'}
-            autoComplete={creating ? 'new-password' : 'current-password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={creating ? 'At least 8 characters' : ''}
-            className="h-12 w-full rounded-xl border border-dash bg-surface pr-16 pl-3 text-base text-ink placeholder:text-muted"
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword((v) => !v)}
-            aria-pressed={showPassword}
-            className="absolute inset-y-0 right-0 min-w-14 cursor-pointer px-3 text-sm font-semibold text-teal-dark"
-          >
-            {showPassword ? 'Hide' : 'Show'}
-          </button>
-        </div>
-        {error && (
-          <p role="alert" className="rounded-lg bg-contra-soft px-3 py-2 text-sm font-medium text-contra">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={busy || !username.trim() || !password}
-          className="h-12 cursor-pointer rounded-xl bg-primary text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {busy ? (creating ? 'Creating…' : 'Signing in…') : creating ? 'Create account' : 'Sign in'}
-        </button>
-      </form>
-
-      {creating && <p className="text-xs leading-relaxed text-muted">Write your password down: without an email, it can't be reset.</p>}
-
-      <button type="button" onClick={onUseCode} className="min-h-11 cursor-pointer text-sm font-semibold text-body">
-        Made your account with an email? Sign in with a code
-      </button>
-      <p className="mt-auto text-center text-xs leading-relaxed text-muted">You never need an account to check a post.</p>
     </>
   );
 }

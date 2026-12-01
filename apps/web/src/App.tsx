@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { cleanPostText } from '@verifi/check-core';
 import {
-  accountName,
   addFollows,
   addHistory,
   clearHistory,
@@ -79,8 +78,7 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
 
   const userId = session?.user.id ?? null;
-  // The account's display name: the username, or the email for older email-code accounts.
-  const email = accountName(session?.user.email ?? null);
+  const email = session?.user.email ?? null;
 
   // The sync below reads the latest lists without re-running when they change.
   const historyRef = useRef(history);
