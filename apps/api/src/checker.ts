@@ -31,6 +31,7 @@ import {
   type EvidenceSource,
 } from '@verifi/check-core';
 import { createAlpacaFixtureFetch, createFinnhubFixtureFetch, createFixtureFetch } from '@verifi/check-core/fixtures';
+import { exp2Stats, nyMidnight, type Exp2Stats } from './stats';
 import { createSupabaseStore, hashPost, type CheckSource, type CheckStore } from './store';
 
 // Bump this whenever verdict logic or a data source changes, so saved results
@@ -46,7 +47,10 @@ import { createSupabaseStore, hashPost, type CheckSource, type CheckStore } from
 // 9: claims whose company is only the cashtag keep their ticker.
 // 10: false "Contradicted" verdicts: guessed dates and periods, other measures, guidance, GAAP misses.
 // 11: with the post's exact time, moves end at the last trade before it, after hours included.
-export const RESULT_VERSION = 11;
+// 12: Part B re-test fixes: quarters announced by the post date, "yearly growth" as a rate, multi-day and
+//     "single day" windows, no mid-session leeway after the close, borrowed periods past "a year earlier",
+//     guidance vs consensus, same-quote duplicates.
+export const RESULT_VERSION = 12;
 
 // A saved result is reused for the same post for this long (matches the SEC evidence cache).
 const REUSE_FOR_MS = 6 * 60 * 60 * 1000;
@@ -71,6 +75,10 @@ export interface CheckMeta {
   postedAt?: string | null;
   /** Random id the web app keeps in the browser, used to count distinct devices. */
   device?: string | null;
+  /** The ?ref= tag on the link this device first arrived from (e.g. "c2-07-a"). */
+  ref?: string | null;
+  /** Host of the site the click came from ("t.co", "reddit.com"), when the browser sent one. */
+  referrer?: string | null;
 }
 
 export interface CheckOutcome {
@@ -90,6 +98,10 @@ export interface Checker {
   readScreenshot(image: unknown): Promise<{ text: string; platform: string | null; postedAt: string | null; postedTime: string | null }>;
   /** Daily cards for followed tickers: price, earnings, new SEC filings. "AAPL,NVDA" or a list. */
   snapshots(tickers: unknown): Promise<TickerSnapshot[]>;
+  /** Log that the app was opened, with the link tag and referring site. No-op without a database. */
+  visit(meta: { device: string | null; ref: string | null; referrer: string | null }): Promise<void>;
+  /** Experiment 2 counts since a day (YYYY-MM-DD, New York time). Null without a database. */
+  stats(since: string, exclude?: string[]): Promise<Exp2Stats | null>;
   describe(): string;
 }
 
@@ -187,7 +199,7 @@ export function createChecker({ fixtures, env }: CheckerOptions): Checker {
     const hash = hashPost(postedAt ? `${text}\n\nposted: ${postedAt}` : text);
     const log = (cached: boolean) =>
       store
-        .logCheck({ postHash: hash, source: meta.source ?? 'paste', device: meta.device ?? null, cached })
+        .logCheck({ postHash: hash, source: meta.source ?? 'paste', device: meta.device ?? null, cached, ref: meta.ref ?? null, referrer: meta.referrer ?? null })
         .catch((error) => console.error(error));
 
     // 1. Same post checked recently with the same logic: reuse it (no LLM or SEC calls).
@@ -219,10 +231,24 @@ export function createChecker({ fixtures, env }: CheckerOptions): Checker {
     return { result, postHash: hash };
   }
 
+  async function visit(meta: { device: string | null; ref: string | null; referrer: string | null }): Promise<void> {
+    if (!store) return;
+    await store.logVisit(meta);
+  }
+
+  async function stats(since: string, exclude: string[] = []): Promise<Exp2Stats | null> {
+    if (!store) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new InputError('Send the start day like ?stats=exp2&since=2026-11-20');
+    const data = await store.activity(nyMidnight(since));
+    return exp2Stats(data, { since, exclude });
+  }
+
   return {
     check,
     readScreenshot,
     snapshots,
+    visit,
+    stats,
     describe: () =>
       [
         `extractor: ${extractor.name}`,

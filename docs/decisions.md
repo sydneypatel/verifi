@@ -205,9 +205,8 @@ A screenshot gets the post's text without scraping any platform: the person brin
 - **Point-in-time figures.** Backlog (remaining performance obligations), cash and debt are
   reported as of a date, not over a period. The SEC data has them, but the series builder
   only reads period figures so far.
-- **Text only.** Screenshots and links are not handled yet.
-- **No accounts, rate limits or history.** Add before sharing the URL widely, since each
-  check with an LLM key costs money.
+- **Links.** Screenshots are read (text only, never stored), but a pasted link is not opened: paste the post's text or a screenshot.
+- **Rate limits.** Each warm serverless instance allows 30 checks and 10 screenshots per device every 10 minutes, and 150 requests per network. It stops a runaway script, not a determined one, so keep a monthly spending limit on the Anthropic key.
 - **SEC request rate.** The SEC limits automated traffic. The cache keeps volume low; add
   a throttle before running batch jobs.
 

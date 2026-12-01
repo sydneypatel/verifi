@@ -19,6 +19,15 @@ const CLOSE_WORDS = /\bclos(?:e|ed|es|ing)\b/i;
 
 const clockFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
 const clockOf = (iso: string) => clockFormat.format(new Date(iso));
+const minuteFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Minutes after midnight, New York time. */
+function nyMinute(iso: string): number {
+  const [h, m] = minuteFormat.format(new Date(iso)).split(':').map(Number);
+  return h! * 60 + m!;
+}
+// "In a single day", "one-day drop": a day, but not necessarily the post's own ("today").
+const SINGLE_DAY = /\b(?:in\s+(?:a\s+single|a|one|1)\s+(?:day|session)|single[- ]day|one[- ]day)\b/i;
+const TODAY_WORDS = /\b(?:today|this morning|this afternoon|so far)\b/i;
 
 /** True when a claim can't be checked against the latest price alone. */
 export function needsHistory(claim: Claim, today: string): boolean {
@@ -53,7 +62,8 @@ function spanStart(claim: Claim, bars: DailyBar[], end: number): Span | { reason
   const tooOld = { reason: `Price history for ${claim.ticker} starts ${formatDate(first.date)}, so a move over that span can't be measured.` };
   const at = (i: number, label: string): Span | { reason: string } => (i < 0 ? tooOld : { label, from: { date: bars[i]!.date, price: bars[i]!.close } });
 
-  if (claim.windowDays !== null && !claim.window) {
+  // "In the last 48 hours" may come tagged as a day with two days on it: the day count wins.
+  if (claim.windowDays !== null && (!claim.window || (claim.window === 'day' && claim.windowDays > 1))) {
     const days = claim.windowDays;
     if (days >= 36500) {
       if (!completeHistory(first.date)) {
@@ -152,6 +162,27 @@ export function measureHistory(
   };
   if (postPrice) evidence.postPrice = postPrice;
   if (options.marketCap && latest.close > 0) evidence.marketCap = options.marketCap * (endPrice / latest.close);
+  // Written after that day's close, the post saw the whole session: what counts is the price then.
+  if (postTime !== null && claim.postedAt === e.date && nyMinute(claim.postedTime!) >= CLOSE) {
+    evidence.intraday = false;
+    evidence.postedAfterClose = true;
+  }
+  // "In a single day" from a post the morning after: the full session before counts too.
+  const oneDay = claim.window === 'day' && (claim.windowDays === null || claim.windowDays <= 1) && SINGLE_DAY.test(claim.quote) && !TODAY_WORDS.test(claim.quote);
+  if (oneDay && end >= 2 && !claim.session) {
+    const before = bars[end - 2]!;
+    const prior = bars[end - 1]!;
+    const capAt = (price: number) => (options.marketCap && latest.close > 0 ? options.marketCap * (price / latest.close) : undefined);
+    const toCap = capAt(prior.close);
+    const fromCap = capAt(before.close);
+    evidence.priorDay = {
+      label: `on ${formatDate(prior.date)}`,
+      from: { date: before.date, price: before.close },
+      to: { date: prior.date, price: prior.close },
+      percent: pct(prior.close, before.close),
+      ...(toCap !== undefined && fromCap !== undefined ? { valueChange: toCap - fromCap } : {}),
+    };
+  }
 
   if (claim.type === 'price_move' && claim.session) {
     const day = options.intraday ?? [];
@@ -336,11 +367,22 @@ export function evaluatePriceHistoryClaim(claim: Claim, e: PriceHistoryEvidence)
   const text = through
     ? `${name} moved ${describeChange(m.percent)} ${m.label}: from ${formatPrice(m.from.price)} on ${formatDate(m.from.date)} to ${through}.${still(e)}`
     : `${name} ${closed(e)} ${formatPrice(m.to.price)} on ${day}, ${describeChange(m.percent)} ${m.label} (from ${formatPrice(m.from.price)} on ${formatDate(m.from.date)}).${posted}${still(e)}${noTimeNote(claim, e)}`;
-  return compareMove(claim, m.percent, m.lowPercent, m.highPercent, e.intraday, text, `traded between ${describeChange(m.lowPercent)} and ${describeChange(m.highPercent)} on the day`);
+  const result = compareMove(claim, m.percent, m.lowPercent, m.highPercent, e.intraday, text, `traded between ${describeChange(m.lowPercent)} and ${describeChange(m.highPercent)} on the day`, e.postedAfterClose);
+  const p = e.priorDay;
+  if (result.verdict !== 'holds_up' && p && claim.claimedPercent !== null && Math.sign(p.percent) === (claim.direction === 'down' ? -1 : 1) && agrees((claim.direction === 'down' ? -1 : 1) * claim.claimedPercent, p.percent)) {
+    return {
+      verdict: 'holds_up',
+      reason: `${name} closed at ${formatPrice(p.to.price)} ${p.label}, ${describeChange(p.percent)} from ${formatPrice(p.from.price)} on ${formatDate(p.from.date)}: the full session before the post. "In a single day" matches that session. ${text}`,
+    };
+  }
+  return result;
 }
 
-/** A claimed move against the close, and against the session's range when the post may be from mid-session. */
-function compareMove(claim: Claim, percent: number, lowPercent: number, highPercent: number, intraday: boolean, text: string, rangeWords: string): Evaluation {
+/**
+ * A claimed move against the close, and against the session's range when the post may be from mid-session.
+ * Posted after the close, a move the stock only reached during the day was true earlier, not when the post was made.
+ */
+function compareMove(claim: Claim, percent: number, lowPercent: number, highPercent: number, intraday: boolean, text: string, rangeWords: string, afterClose = false): Evaluation {
   const sign = claim.direction === 'down' ? -1 : 1;
   if (claim.claimedPercent === null) {
     const same = Math.sign(percent) === sign || percent === 0;
@@ -367,6 +409,12 @@ function compareMove(claim: Claim, percent: number, lowPercent: number, highPerc
   if (intraday && within(claimed, lowPercent, highPercent)) {
     return { verdict: 'holds_up', reason: `${text} It ${rangeWords}, so a ${words} was true during the session.` };
   }
+  if (afterClose && within(claimed, lowPercent, highPercent)) {
+    return {
+      verdict: 'misleading',
+      reason: `${text} It ${rangeWords}, so a ${words} was true at one point in the session, but the post came after the close, when the move was ${describeChange(percent)}.`,
+    };
+  }
   if (Math.sign(percent) === sign && agrees(claimed, percent, PRICE_LOOSE)) {
     return { verdict: 'misleading', reason: `Close, but ${Math.abs(claimed) > Math.abs(percent) ? 'overstated' : 'understated'}. ${text}` };
   }
@@ -387,9 +435,17 @@ function evaluateCap(claim: Claim, e: PriceHistoryEvidence): Evaluation {
     const through = postPriceWords(e);
     const text = `${e.entityName} ${change < 0 ? 'lost' : 'gained'} about ${formatUsd(Math.abs(change))} in market value ${e.move.label} (${describeChange(e.move.percent)} on a value of about ${formatUsd(e.marketCap)}${how})${through ? `, measured to ${through}` : ''}.${still(e)}${noTimeNote(claim, e)}`;
     const words = `${formatUsd(claimed)} ${claim.direction === 'down' ? 'wiped out' : 'added'}`;
-    if ((claim.direction === 'down') !== change < 0) return { verdict: 'contradicted', reason: `${text} The post says ${words}.` };
     const gap = Math.abs(claimed - Math.abs(change)) / claimed;
-    if (gap <= CAP_TIGHT) return { verdict: 'holds_up', reason: text };
+    if ((claim.direction === 'down') === change < 0 && gap <= CAP_TIGHT) return { verdict: 'holds_up', reason: text };
+    // "Wiped out in a single day" the morning after: the full session before.
+    const p = e.priorDay;
+    if (p?.valueChange !== undefined && (claim.direction === 'down') === p.valueChange < 0) {
+      const priorGap = Math.abs(claimed - Math.abs(p.valueChange)) / claimed;
+      const priorText = `${e.entityName} ${p.valueChange < 0 ? 'lost' : 'gained'} about ${formatUsd(Math.abs(p.valueChange))} in market value ${p.label}, the full session before the post (${describeChange(p.percent)}, from ${formatPrice(p.from.price)} to ${formatPrice(p.to.price)}${how}).`;
+      if (priorGap <= CAP_TIGHT) return { verdict: 'holds_up', reason: `${priorText} "In a single day" matches that session. ${text}` };
+      if (priorGap <= CAP_LOOSE && gap > CAP_LOOSE) return { verdict: 'misleading', reason: `Close, but ${claimed > Math.abs(p.valueChange) ? 'overstated' : 'understated'}. ${priorText} ${text}` };
+    }
+    if ((claim.direction === 'down') !== change < 0) return { verdict: 'contradicted', reason: `${text} The post says ${words}.` };
     if (gap <= CAP_LOOSE) return { verdict: 'misleading', reason: `Close, but ${claimed > Math.abs(change) ? 'overstated' : 'understated'}. ${text}` };
     return { verdict: 'contradicted', reason: `${text} The post says ${words}.` };
   }

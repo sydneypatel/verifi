@@ -11,13 +11,15 @@
     "dev:demo": "concurrently -n api,web -c blue,green \"npm run dev:demo -w @verifi/api\" \"npm run dev -w @verifi/web\"",
     "check": "npm run check -w @verifi/api --",
     "check:demo": "npm run check:demo -w @verifi/api --",
-    "test": "npm run test -w @verifi/check-core",
+    "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build:api && npm run build -w @verifi/web",
-    "build:api": "npm run build:api -w @verifi/api"
+    "build:api": "npm run build:api -w @verifi/api",
+    "exp1": "node scripts/exp1-retest.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
+    "playwright-core": "^1.63.0",
     "typescript": "^5.6.0"
   }
 }

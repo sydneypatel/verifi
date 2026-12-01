@@ -4,7 +4,7 @@ import type { Evaluation, EvidenceSource } from '../types';
 import { SecClient, filingUrl } from './client';
 import { filingLabel } from './figureSource';
 import { newestFiling, type EarningsReleases } from './releases';
-import { isYear, namedQuarters, notFiledYet, upcomingNamedQuarter, onFileBy, periodWords as reportedWords, quarterAfter, yearAfter } from './periods';
+import { filedAfterPost, isYear, namedQuarters, notFiledYet, upcomingNamedQuarter, reportedBy, periodWords as reportedWords, quarterAfter, yearAfter } from './periods';
 import { REVENUE_CONCEPTS, growthBases, summarizeRevenue } from './revenueFacts';
 import { buildSeries } from './series';
 
@@ -49,15 +49,15 @@ function figuresFor(bases: GrowthBasis[]): EvidenceFigure[] {
 
 /**
  * The quarter and year the claim is about, and why there may be none.
- * With a post date, "the latest" means the latest reported by that day.
+ * With a post date, "the latest" means the latest reported (announced) by that day.
  */
 function referencePeriods(
   claim: Claim,
   evidence: RevenueEvidence,
 ): { options: Array<{ q?: ReportedPeriod; y?: ReportedPeriod }>; named: boolean; stop?: string } {
   const all = { quarters: evidence.quarters ?? [], years: evidence.years ?? [] };
-  const quarters = onFileBy(all.quarters, claim.postedAt);
-  const years = onFileBy(all.years, claim.postedAt);
+  const quarters = reportedBy(all.quarters, claim.postedAt);
+  const years = reportedBy(all.years, claim.postedAt);
   const missing = (named: string, newer: boolean) => {
     if (newer) return notFiledYet(named, all.quarters[0] ?? all.years[0], evidence.ticker);
     const newest = all.quarters[0] ?? all.years[0];
@@ -83,12 +83,19 @@ function referencePeriods(
   return { options: [{ q: quarters[0], y: years[0] }], named: Boolean(claim.postedAt) };
 }
 
+// Words that make a growth claim about a fiscal or calendar year, not just "compared with a year earlier".
+const FULL_YEAR_WORDS = /\b(?:fiscal|full[- ]year|fy\s?'?\d{2,4}|for the (?:full )?year|annual (?:revenue|sales)|calendar year|(?:19|20)\d\d)\b/i;
+
 /**
  * The comparisons the claim names. "YoY" with no period may be the quarter
- * or the year; "QoQ" is always quarter over quarter.
+ * or the year; "QoQ" is always quarter over quarter. "25% yearly revenue growth"
+ * is a growth rate, not a fiscal year: the model may tag it as a year, so unless
+ * the quote names one, the latest quarter's year-over-year growth counts too.
  */
 function namedBases(claim: Claim): GrowthBasis['id'][] {
   const quarterly = claim.period === 'quarter' || claim.fiscalQuarter !== null;
+  const loosely = claim.period === 'year' && claim.fiscalYear === null && !FULL_YEAR_WORDS.test(claim.quote);
+  if (!quarterly && loosely && claim.comparison !== 'qoq') return ['year_yoy', 'quarter_yoy'];
   const yearly = !quarterly && (claim.period === 'year' || claim.fiscalYear !== null);
   if (claim.comparison === 'qoq') return ['quarter_qoq'];
   if (claim.comparison === 'yoy') return quarterly ? ['quarter_yoy'] : yearly ? ['year_yoy'] : ['quarter_yoy', 'year_yoy'];
@@ -107,7 +114,12 @@ export function evaluateRevenueClaim(claim: Claim, evidence: RevenueEvidence): E
   if (ref.stop) return { verdict: 'cant_check', reason: ref.stop };
   // When the label could mean more than one quarter, the reading that fits best counts.
   const results = ref.options.map((o) => compareGrowth(claim, growthBases(evidence.quarters, evidence.years, o.q, o.y, ref.named ? 'named' : 'latest')));
-  const best = results.reduce((a, b) => (RANK[b.verdict] > RANK[a.verdict] ? b : a));
+  const at = results.reduce((a, _, i) => (RANK[results[i]!.verdict] > RANK[results[a]!.verdict] ? i : a), 0);
+  const best = results[at]!;
+  const used = ref.options[at]?.q;
+  if (best.verdict !== 'contradicted' && best.verdict !== 'cant_check' && used && filedAfterPost(used, claim.postedAt)) {
+    return { ...best, reason: `${best.reason}${RELEASE_NOTE}` };
+  }
   if (best.verdict !== 'contradicted') return best;
   const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(evidence.quarters ?? [], claim.fiscalQuarter) : null;
   if (upcoming) {
@@ -135,6 +147,7 @@ export function evaluateRevenueClaim(claim: Claim, evidence: RevenueEvidence): E
 }
 
 const RANK: Record<Evaluation['verdict'], number> = { holds_up: 3, misleading: 2, contradicted: 1, cant_check: 0 };
+const RELEASE_NOTE = ' The 10-Q for that quarter was filed after the post; the company announced these figures in its earnings release around the post date.';
 const TRAILING = /\btrailing\b|\bttm\b|\b(?:last|past|in|over)\s+(?:the\s+)?(?:12|twelve)\s+months\b/i;
 const FROM_TO = /\bfrom\s+\$?\d[\d.,]*\s*(?:[kmbt]|million|billion|trillion)?\w*\s+to\s+\$?\d/i;
 

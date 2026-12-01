@@ -902,10 +902,12 @@ function sharedPostPeriod(claims, postText = "") {
   if (!same) return null;
   return { fiscalYear: first.fiscalYear, fiscalQuarter: first.fiscalQuarter, period: first.period ?? (first.fiscalQuarter ? "quarter" : "year") };
 }
+var COMPARISON_WORDS = /\b(?:(?:from|than|vs\.?|versus|compared (?:with|to)|over)\s+)?(?:a|the|one)\s+(?:year|quarter)\s+(?:earlier|ago|before|prior)\b|\b(?:(?:from|vs\.?|versus|compared (?:with|to))\s+)?(?:the\s+)?(?:prior|previous|same)\s+(?:year|quarter)(?:'s)?(?:\s+(?:period|quarter))?\b|\b(?:year|quarter)[- ]over[- ](?:year|quarter)\b|\b(?:yoy|qoq|y\/y|q\/q)\b/gi;
 function borrowsPeriod(c, p) {
   if (!DATED_TYPES.includes(c.type) || c.fiscalQuarter !== null) return false;
-  if (p.stated) return (c.fiscalYear === null || c.fiscalYear === p.fiscalYear) && !EXPLICIT_PERIOD.test(c.quote);
-  return c.fiscalYear === null && !OWN_PERIOD.test(c.quote);
+  const quote = c.quote.replace(COMPARISON_WORDS, " ");
+  if (p.stated) return (c.fiscalYear === null || c.fiscalYear === p.fiscalYear) && !EXPLICIT_PERIOD.test(quote);
+  return c.fiscalYear === null && !OWN_PERIOD.test(quote);
 }
 function periodLabel(p) {
   return p.fiscalQuarter ? `Q${p.fiscalQuarter} ${p.fiscalYear}` : `FY${p.fiscalYear}`;
@@ -925,9 +927,9 @@ function claimKey(c) {
 function dedupeClaims(claims) {
   const seen = /* @__PURE__ */ new Set();
   return claims.filter((c) => {
-    const key = claimKey(c);
-    if (seen.has(key)) return false;
-    seen.add(key);
+    const keys = [claimKey(c), JSON.stringify(["quote", c.type, c.ticker, c.claimedPercent, c.quote.toLowerCase().replace(/\W+/g, " ").trim()])];
+    if (keys.some((k) => seen.has(k))) return false;
+    keys.forEach((k) => seen.add(k));
     return true;
   });
 }
@@ -1922,9 +1924,19 @@ function yearAfter(latest, year) {
   if (!latest) return false;
   return year > Number(latest.end.slice(0, 4)) && (latest.fiscalYear === null || year > latest.fiscalYear);
 }
-function onFileBy(periods, postedAt) {
+var RELEASE_MIN_AGE_DAYS = 14;
+var FILED_WITHIN_DAYS = 21;
+var plusDays = (day, n) => new Date(toTime(day) + n * 864e5).toISOString().slice(0, 10);
+function reportedBy(periods, postedAt) {
   if (!postedAt) return periods;
-  return periods.filter((p) => (p.firstFiled ?? p.filing.filed) <= postedAt);
+  return periods.filter((p) => {
+    const filed = p.firstFiled ?? p.filing.filed;
+    if (filed <= postedAt) return true;
+    return plusDays(p.end, RELEASE_MIN_AGE_DAYS) <= postedAt && filed <= plusDays(postedAt, FILED_WITHIN_DAYS);
+  });
+}
+function filedAfterPost(p, postedAt) {
+  return Boolean(postedAt) && (p.firstFiled ?? p.filing.filed) > postedAt;
 }
 function periodWords(p) {
   if (p.kind === "year") return `the fiscal year ended ${formatDate(p.end)}`;
@@ -2205,8 +2217,8 @@ function figuresFor2(quarters, years) {
   ];
 }
 function resolvePeriods(claim, evidence) {
-  const quarters = onFileBy(evidence.quarters, claim.postedAt);
-  const years = onFileBy(evidence.years, claim.postedAt);
+  const quarters = reportedBy(evidence.quarters, claim.postedAt);
+  const years = reportedBy(evidence.years, claim.postedAt);
   const latestQuarter = quarters[0];
   const latestYear = years[0];
   const some = (...periods) => periods.filter((p) => Boolean(p));
@@ -2272,7 +2284,8 @@ function evaluateFigureClaim(claim, evidence) {
   }
   const hit = targets.find((p) => within(claimed, p.value, TIGHT));
   if (hit) {
-    return { verdict: "holds_up", reason: `The company reported ${reported(hit)}.${calculated(hit)}`, citation: citationFor(evidence, hit) };
+    const release = filedAfterPost(hit, claim.postedAt) ? " The 10-Q for that quarter was filed after the post; the company announced these figures in its earnings release around the post date." : "";
+    return { verdict: "holds_up", reason: `The company reported ${reported(hit)}.${calculated(hit)}${release}`, citation: citationFor(evidence, hit) };
   }
   const nearest = [...targets].sort((a, b2) => Math.abs(claimed - a.value) - Math.abs(claimed - b2.value))[0];
   const actual = `The company reported ${targets.map(reported).join(" and ")}.${calculated(nearest)}`;
@@ -2287,7 +2300,7 @@ function evaluateFigureClaim(claim, evidence) {
     const how = Math.abs(claimed) > Math.abs(nearest.value) ? "overstated" : "understated";
     return { verdict: "misleading", reason: `Close, but ${how}. ${actual}`, citation };
   }
-  const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(onFileBy(evidence.quarters, claim.postedAt), claim.fiscalQuarter) : null;
+  const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(reportedBy(evidence.quarters, claim.postedAt), claim.fiscalQuarter) : null;
   if (upcoming) {
     return { verdict: "cant_check", reason: `${notFiledYet(upcoming, evidence.quarters[0], evidence.ticker)} The post is likely about ${upcoming}, not the Q${claim.fiscalQuarter} a year earlier.` };
   }
@@ -2385,8 +2398,8 @@ function figuresFor3(bases) {
 }
 function referencePeriods(claim, evidence) {
   const all = { quarters: evidence.quarters ?? [], years: evidence.years ?? [] };
-  const quarters = onFileBy(all.quarters, claim.postedAt);
-  const years = onFileBy(all.years, claim.postedAt);
+  const quarters = reportedBy(all.quarters, claim.postedAt);
+  const years = reportedBy(all.years, claim.postedAt);
   const missing = (named, newer) => {
     if (newer) return notFiledYet(named, all.quarters[0] ?? all.years[0], evidence.ticker);
     const newest = all.quarters[0] ?? all.years[0];
@@ -2409,8 +2422,11 @@ function referencePeriods(claim, evidence) {
   }
   return { options: [{ q: quarters[0], y: years[0] }], named: Boolean(claim.postedAt) };
 }
+var FULL_YEAR_WORDS = /\b(?:fiscal|full[- ]year|fy\s?'?\d{2,4}|for the (?:full )?year|annual (?:revenue|sales)|calendar year|(?:19|20)\d\d)\b/i;
 function namedBases(claim) {
   const quarterly = claim.period === "quarter" || claim.fiscalQuarter !== null;
+  const loosely = claim.period === "year" && claim.fiscalYear === null && !FULL_YEAR_WORDS.test(claim.quote);
+  if (!quarterly && loosely && claim.comparison !== "qoq") return ["year_yoy", "quarter_yoy"];
   const yearly = !quarterly && (claim.period === "year" || claim.fiscalYear !== null);
   if (claim.comparison === "qoq") return ["quarter_qoq"];
   if (claim.comparison === "yoy") return quarterly ? ["quarter_yoy"] : yearly ? ["year_yoy"] : ["quarter_yoy", "year_yoy"];
@@ -2424,7 +2440,12 @@ function evaluateRevenueClaim(claim, evidence) {
   const ref = referencePeriods(claim, evidence);
   if (ref.stop) return { verdict: "cant_check", reason: ref.stop };
   const results = ref.options.map((o) => compareGrowth(claim, growthBases(evidence.quarters, evidence.years, o.q, o.y, ref.named ? "named" : "latest")));
-  const best = results.reduce((a, b) => RANK[b.verdict] > RANK[a.verdict] ? b : a);
+  const at = results.reduce((a, _, i) => RANK[results[i].verdict] > RANK[results[a].verdict] ? i : a, 0);
+  const best = results[at];
+  const used = ref.options[at]?.q;
+  if (best.verdict !== "contradicted" && best.verdict !== "cant_check" && used && filedAfterPost(used, claim.postedAt)) {
+    return { ...best, reason: `${best.reason}${RELEASE_NOTE}` };
+  }
   if (best.verdict !== "contradicted") return best;
   const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(evidence.quarters ?? [], claim.fiscalQuarter) : null;
   if (upcoming) {
@@ -2447,6 +2468,7 @@ function evaluateRevenueClaim(claim, evidence) {
   return best;
 }
 var RANK = { holds_up: 3, misleading: 2, contradicted: 1, cant_check: 0 };
+var RELEASE_NOTE = " The 10-Q for that quarter was filed after the post; the company announced these figures in its earnings release around the post date.";
 var TRAILING = /\btrailing\b|\bttm\b|\b(?:last|past|in|over)\s+(?:the\s+)?(?:12|twelve)\s+months\b/i;
 var FROM_TO = /\bfrom\s+\$?\d[\d.,]*\s*(?:[kmbt]|million|billion|trillion)?\w*\s+to\s+\$?\d/i;
 function compareGrowth(claim, bases) {
@@ -2686,6 +2708,13 @@ var BAR_MS = 5 * 6e4;
 var CLOSE_WORDS = /\bclos(?:e|ed|es|ing)\b/i;
 var clockFormat = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 var clockOf = (iso3) => clockFormat.format(new Date(iso3));
+var minuteFormat = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function nyMinute2(iso3) {
+  const [h, m] = minuteFormat.format(new Date(iso3)).split(":").map(Number);
+  return h * 60 + m;
+}
+var SINGLE_DAY = /\b(?:in\s+(?:a\s+single|a|one|1)\s+(?:day|session)|single[- ]day|one[- ]day)\b/i;
+var TODAY_WORDS = /\b(?:today|this morning|this afternoon|so far)\b/i;
 function needsHistory(claim, today) {
   return Boolean(claim.postedAt && claim.postedAt < today) || claim.postedTime !== null || claim.windowDays !== null || claim.reference !== null || claim.session !== null;
 }
@@ -2704,7 +2733,7 @@ function spanStart(claim, bars, end) {
   const first = bars[0];
   const tooOld = { reason: `Price history for ${claim.ticker} starts ${formatDate(first.date)}, so a move over that span can't be measured.` };
   const at = (i, label) => i < 0 ? tooOld : { label, from: { date: bars[i].date, price: bars[i].close } };
-  if (claim.windowDays !== null && !claim.window) {
+  if (claim.windowDays !== null && (!claim.window || claim.window === "day" && claim.windowDays > 1)) {
     const days = claim.windowDays;
     if (days >= 36500) {
       if (!completeHistory(first.date)) {
@@ -2788,6 +2817,25 @@ function measureHistory(claim, bars, options) {
   };
   if (postPrice) evidence.postPrice = postPrice;
   if (options.marketCap && latest.close > 0) evidence.marketCap = options.marketCap * (endPrice / latest.close);
+  if (postTime !== null && claim.postedAt === e.date && nyMinute2(claim.postedTime) >= CLOSE) {
+    evidence.intraday = false;
+    evidence.postedAfterClose = true;
+  }
+  const oneDay = claim.window === "day" && (claim.windowDays === null || claim.windowDays <= 1) && SINGLE_DAY.test(claim.quote) && !TODAY_WORDS.test(claim.quote);
+  if (oneDay && end >= 2 && !claim.session) {
+    const before = bars[end - 2];
+    const prior = bars[end - 1];
+    const capAt = (price) => options.marketCap && latest.close > 0 ? options.marketCap * (price / latest.close) : void 0;
+    const toCap = capAt(prior.close);
+    const fromCap = capAt(before.close);
+    evidence.priorDay = {
+      label: `on ${formatDate(prior.date)}`,
+      from: { date: before.date, price: before.close },
+      to: { date: prior.date, price: prior.close },
+      percent: pct(prior.close, before.close),
+      ...toCap !== void 0 && fromCap !== void 0 ? { valueChange: toCap - fromCap } : {}
+    };
+  }
   if (claim.type === "price_move" && claim.session) {
     const day = options.intraday ?? [];
     const pre = claim.session === "pre_market";
@@ -2928,10 +2976,10 @@ function evaluatePriceHistoryClaim(claim, e) {
   if (claim.claimedPercent === null && claim.direction === null) {
     if (claim.claimedAmount === null) return { verdict: "cant_check", reason: "The post doesn't say how the price moved, so there is nothing to compare." };
     const c = claim.claimedAmount;
-    const p = e.postPrice;
-    const price = p?.price ?? e.session.close;
-    const [low, high] = p ? [p.low, p.high] : [e.session.low, e.session.high];
-    const text2 = p ? `${name} was at ${postPriceWords(e)}, after trading between ${formatPrice(low)} and ${formatPrice(high)} that day.${still(e)}` : `${name} ${closed(e)} ${formatPrice(e.session.close)} on ${day}, after trading between ${formatPrice(e.session.low)} and ${formatPrice(e.session.high)}.${posted}${still(e)}${noTimeNote(claim, e)}`;
+    const p2 = e.postPrice;
+    const price = p2?.price ?? e.session.close;
+    const [low, high] = p2 ? [p2.low, p2.high] : [e.session.low, e.session.high];
+    const text2 = p2 ? `${name} was at ${postPriceWords(e)}, after trading between ${formatPrice(low)} and ${formatPrice(high)} that day.${still(e)}` : `${name} ${closed(e)} ${formatPrice(e.session.close)} on ${day}, after trading between ${formatPrice(e.session.low)} and ${formatPrice(e.session.high)}.${posted}${still(e)}${noTimeNote(claim, e)}`;
     const gap = Math.abs(c - price) / c;
     if (gap <= PRICE_TOLERANCE) return { verdict: "holds_up", reason: text2 };
     if (e.intraday && c >= low * (1 - PRICE_TOLERANCE) && c <= high * (1 + PRICE_TOLERANCE)) {
@@ -2944,9 +2992,17 @@ function evaluatePriceHistoryClaim(claim, e) {
   const m = e.move;
   const through = postPriceWords(e);
   const text = through ? `${name} moved ${describeChange(m.percent)} ${m.label}: from ${formatPrice(m.from.price)} on ${formatDate(m.from.date)} to ${through}.${still(e)}` : `${name} ${closed(e)} ${formatPrice(m.to.price)} on ${day}, ${describeChange(m.percent)} ${m.label} (from ${formatPrice(m.from.price)} on ${formatDate(m.from.date)}).${posted}${still(e)}${noTimeNote(claim, e)}`;
-  return compareMove(claim, m.percent, m.lowPercent, m.highPercent, e.intraday, text, `traded between ${describeChange(m.lowPercent)} and ${describeChange(m.highPercent)} on the day`);
+  const result = compareMove(claim, m.percent, m.lowPercent, m.highPercent, e.intraday, text, `traded between ${describeChange(m.lowPercent)} and ${describeChange(m.highPercent)} on the day`, e.postedAfterClose);
+  const p = e.priorDay;
+  if (result.verdict !== "holds_up" && p && claim.claimedPercent !== null && Math.sign(p.percent) === (claim.direction === "down" ? -1 : 1) && agrees((claim.direction === "down" ? -1 : 1) * claim.claimedPercent, p.percent)) {
+    return {
+      verdict: "holds_up",
+      reason: `${name} closed at ${formatPrice(p.to.price)} ${p.label}, ${describeChange(p.percent)} from ${formatPrice(p.from.price)} on ${formatDate(p.from.date)}: the full session before the post. "In a single day" matches that session. ${text}`
+    };
+  }
+  return result;
 }
-function compareMove(claim, percent, lowPercent, highPercent, intraday, text, rangeWords) {
+function compareMove(claim, percent, lowPercent, highPercent, intraday, text, rangeWords, afterClose = false) {
   const sign = claim.direction === "down" ? -1 : 1;
   if (claim.claimedPercent === null) {
     const same = Math.sign(percent) === sign || percent === 0;
@@ -2972,6 +3028,12 @@ function compareMove(claim, percent, lowPercent, highPercent, intraday, text, ra
   if (intraday && within3(claimed, lowPercent, highPercent)) {
     return { verdict: "holds_up", reason: `${text} It ${rangeWords}, so a ${words} was true during the session.` };
   }
+  if (afterClose && within3(claimed, lowPercent, highPercent)) {
+    return {
+      verdict: "misleading",
+      reason: `${text} It ${rangeWords}, so a ${words} was true at one point in the session, but the post came after the close, when the move was ${describeChange(percent)}.`
+    };
+  }
   if (Math.sign(percent) === sign && agrees(claimed, percent, PRICE_LOOSE)) {
     return { verdict: "misleading", reason: `Close, but ${Math.abs(claimed) > Math.abs(percent) ? "overstated" : "understated"}. ${text}` };
   }
@@ -2990,9 +3052,16 @@ function evaluateCap(claim, e) {
     const through2 = postPriceWords(e);
     const text2 = `${e.entityName} ${change < 0 ? "lost" : "gained"} about ${formatUsd(Math.abs(change))} in market value ${e.move.label} (${describeChange(e.move.percent)} on a value of about ${formatUsd(e.marketCap)}${how})${through2 ? `, measured to ${through2}` : ""}.${still(e)}${noTimeNote(claim, e)}`;
     const words = `${formatUsd(claimed)} ${claim.direction === "down" ? "wiped out" : "added"}`;
-    if (claim.direction === "down" !== change < 0) return { verdict: "contradicted", reason: `${text2} The post says ${words}.` };
     const gap2 = Math.abs(claimed - Math.abs(change)) / claimed;
-    if (gap2 <= CAP_TIGHT) return { verdict: "holds_up", reason: text2 };
+    if (claim.direction === "down" === change < 0 && gap2 <= CAP_TIGHT) return { verdict: "holds_up", reason: text2 };
+    const p = e.priorDay;
+    if (p?.valueChange !== void 0 && claim.direction === "down" === p.valueChange < 0) {
+      const priorGap = Math.abs(claimed - Math.abs(p.valueChange)) / claimed;
+      const priorText = `${e.entityName} ${p.valueChange < 0 ? "lost" : "gained"} about ${formatUsd(Math.abs(p.valueChange))} in market value ${p.label}, the full session before the post (${describeChange(p.percent)}, from ${formatPrice(p.from.price)} to ${formatPrice(p.to.price)}${how}).`;
+      if (priorGap <= CAP_TIGHT) return { verdict: "holds_up", reason: `${priorText} "In a single day" matches that session. ${text2}` };
+      if (priorGap <= CAP_LOOSE && gap2 > CAP_LOOSE) return { verdict: "misleading", reason: `Close, but ${claimed > Math.abs(p.valueChange) ? "overstated" : "understated"}. ${priorText} ${text2}` };
+    }
+    if (claim.direction === "down" !== change < 0) return { verdict: "contradicted", reason: `${text2} The post says ${words}.` };
     if (gap2 <= CAP_LOOSE) return { verdict: "misleading", reason: `Close, but ${claimed > Math.abs(change) ? "overstated" : "understated"}. ${text2}` };
     return { verdict: "contradicted", reason: `${text2} The post says ${words}.` };
   }
@@ -3252,7 +3321,7 @@ var HOURS = {
   dmh: "during market hours"
 };
 var PROVIDER_NOTE = " Consensus figures differ slightly between data providers.";
-var GUIDANCE = /\b(?:guid(?:e|ed|es|ance|ing)|forecast(?:s|ed|ing)?|outlook|management (?:expects?|sees|projects?)|the company (?:expects?|sees|projects?))\b/i;
+var GUIDANCE = /\b(?:guid(?:e|ed|es|ance|ing)|forecast(?:s|ed|ing)?|outlook|management (?:expects?|sees|projects?)|the company (?:expects?|sees|projects?)|impl(?:y|ies|ied|ying)|(?:raised|lowered|cut|lifted|boosted) (?:it|its|the)?\s*(?:\w+\s+)?(?:to|range))\b/i;
 var FULL_YEAR = /\bFY\s?'?\d{2,4}E?\b|\bfull[- ]year\b|\bannual\b|\bfor the year\b|\b20\d\dE\b/i;
 var GAP = /\b(?:below|above|short of|ahead of|under|over)\s+(?:investor |analyst |wall street |street )?(?:expectations|estimates|consensus)\b|\b(?:beat|miss(?:ed)?|topped)\b[^.]{0,40}\bby\b/i;
 function reportWords(r, ticker) {
@@ -3287,6 +3356,12 @@ function evaluateCalendarClaim(claim, evidence, today) {
     }
     const unknownHour = wantHour && (!report.hour || report.hour === "dmh") ? " The calendar doesn't say whether it is before the open or after the close." : "";
     return { verdict: "holds_up", reason: `${fact2}${unknownHour}` };
+  }
+  if (claim.fiscalQuarter && report.fiscalQuarter && claim.fiscalQuarter !== report.fiscalQuarter) {
+    return {
+      verdict: "cant_check",
+      reason: `The post is about Q${claim.fiscalQuarter}, but the report near the post is ${about}, so its consensus isn't the right comparison.`
+    };
   }
   if (GUIDANCE.test(claim.quote)) {
     return { verdict: "cant_check", reason: `This is the company's own forecast (guidance), not the analysts' consensus. Verifi doesn't check guidance yet.` };
@@ -3695,10 +3770,162 @@ function createAlpacaFixtureFetch() {
   };
 }
 
+// src/stats.ts
+var DAY_MS2 = 24 * 60 * 60 * 1e3;
+var RETURN_WINDOW_MS = 7 * DAY_MS2;
+var RETURN_GAP_MS = 60 * 60 * 1e3;
+var nyDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+var dayOf = (iso3) => nyDate.format(new Date(iso3));
+function nyMidnight(day) {
+  for (const offset of ["-05:00", "-04:00"]) {
+    const iso3 = (/* @__PURE__ */ new Date(`${day}T00:00:00${offset}`)).toISOString();
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" }).format(new Date(iso3));
+    if (dayOf(iso3) === day && parts.startsWith("00")) return iso3;
+  }
+  return (/* @__PURE__ */ new Date(`${day}T05:00:00Z`)).toISOString();
+}
+var TEST_DEVICE = /^(exp1-|test-)/i;
+var variantOf = (ref) => ref?.match(/^c2-.*-([ab])$/i)?.[1]?.toUpperCase() ?? null;
+var rate = (part, whole) => whole === 0 ? null : Math.round(part / whole * 1e3) / 10;
+var bucket = () => ({ visitDevices: /* @__PURE__ */ new Set(), checkingDevices: /* @__PURE__ */ new Set() });
+function exp2Stats(data, options) {
+  const until = options.until ?? /* @__PURE__ */ new Date();
+  const listed = new Set((options.exclude ?? []).filter(Boolean));
+  const team = new Set(Object.keys(data.firstSeen));
+  const tagged = /* @__PURE__ */ new Set();
+  for (const row of [...data.visits, ...data.checks]) {
+    if (!row.device) continue;
+    if (TEST_DEVICE.test(row.device) || row.ref === "team") tagged.add(row.device);
+  }
+  const excluded = (device) => !!device && (team.has(device) || tagged.has(device) || listed.has(device));
+  const checks = data.checks.filter((c) => !excluded(c.device));
+  const visits = data.visits.filter((v) => !excluded(v.device));
+  const firstTouch = /* @__PURE__ */ new Map();
+  for (const row of [...visits, ...checks].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    if (row.device && !firstTouch.has(row.device)) firstTouch.set(row.device, { ref: row.ref, referrer: row.referrer });
+  }
+  const visitDevices = new Set(visits.map((v) => v.device).filter((d) => !!d));
+  const checksByDevice = /* @__PURE__ */ new Map();
+  for (const c of checks) {
+    if (!c.device) continue;
+    const list = checksByDevice.get(c.device) ?? [];
+    list.push(c);
+    checksByDevice.set(c.device, list);
+  }
+  const checkingDevices = new Set(checksByDevice.keys());
+  const visitThenCheck = [...visitDevices].filter((d) => checkingDevices.has(d)).length;
+  let eligible = 0;
+  let returnedEligible = 0;
+  let returnedAll = 0;
+  for (const list of checksByDevice.values()) {
+    const first = list[0];
+    const start = Date.parse(first.created_at);
+    const returned = list.some(
+      (c) => c.post_hash !== first.post_hash && Date.parse(c.created_at) - start >= RETURN_GAP_MS && Date.parse(c.created_at) - start <= RETURN_WINDOW_MS
+    );
+    if (returned) returnedAll += 1;
+    if (until.getTime() - start >= RETURN_WINDOW_MS) {
+      eligible += 1;
+      if (returned) returnedEligible += 1;
+    }
+  }
+  const days = /* @__PURE__ */ new Map();
+  const day = (d) => {
+    if (!days.has(d)) days.set(d, { checks: 0, devices: /* @__PURE__ */ new Set(), fresh: /* @__PURE__ */ new Set(), visitors: /* @__PURE__ */ new Set() });
+    return days.get(d);
+  };
+  const seenDevice = /* @__PURE__ */ new Set();
+  for (const c of checks) {
+    const d = day(dayOf(c.created_at));
+    d.checks += 1;
+    if (c.device) {
+      d.devices.add(c.device);
+      if (!seenDevice.has(c.device)) d.fresh.add(c.device);
+      seenDevice.add(c.device);
+    }
+  }
+  for (const v of visits) if (v.device) day(dayOf(v.created_at)).visitors.add(v.device);
+  const byRef = /* @__PURE__ */ new Map();
+  const byVariant = /* @__PURE__ */ new Map();
+  const byReferrer = /* @__PURE__ */ new Map();
+  const allDevices = /* @__PURE__ */ new Set([...visitDevices, ...checkingDevices]);
+  for (const device of allDevices) {
+    const touch = firstTouch.get(device) ?? { ref: null, referrer: null };
+    const keys = [
+      [byRef, touch.ref ?? "(no tag)"],
+      [byVariant, variantOf(touch.ref) ?? "(no A/B tag)"],
+      [byReferrer, touch.referrer ?? "(not sent)"]
+    ];
+    for (const [map, key] of keys) {
+      const b = map.get(key) ?? bucket();
+      if (visitDevices.has(device)) b.visitDevices.add(device);
+      if (checkingDevices.has(device)) b.checkingDevices.add(device);
+      map.set(key, b);
+    }
+  }
+  const rows = (map) => [...map.entries()].map(([k, b]) => ({
+    key: k,
+    visitDevices: b.visitDevices.size,
+    checkingDevices: b.checkingDevices.size,
+    visitThenCheck: [...b.visitDevices].filter((d) => b.checkingDevices.has(d)).length
+  })).sort((a, b) => b.checkingDevices - a.checkingDevices || b.visitDevices - a.visitDevices);
+  return {
+    window: { since: options.since, until: until.toISOString(), timeZone: "America/New_York" },
+    excluded: {
+      teamDevices: team.size,
+      taggedDevices: tagged.size,
+      listedDevices: listed.size,
+      checksLeftOut: data.checks.length - checks.length
+    },
+    totals: {
+      checks: checks.length,
+      freshChecks: checks.filter((c) => !c.cached).length,
+      postsChecked: new Set(checks.map((c) => c.post_hash)).size,
+      checkingDevices: checkingDevices.size,
+      visitDevices: visitDevices.size,
+      visitDevicesThatChecked: visitThenCheck,
+      checksWithoutDevice: checks.filter((c) => !c.device).length
+    },
+    ownCheckRate: {
+      percent: rate(visitThenCheck, visitDevices.size),
+      note: visitDevices.size ? "Devices that opened the app and then ran a check, out of devices that opened it. Visits are only logged from this build on." : "No visits logged yet. Visits are recorded from this build on; before it, only checks were logged."
+    },
+    returns: {
+      eligibleDevices: eligible,
+      returnedWithNewPost: returnedEligible,
+      percent: rate(returnedEligible, eligible),
+      allDevicesReturned: returnedAll,
+      note: "Checked a different post at least 1 hour and at most 7 days after its first check. Only devices whose first check is 7+ days old count toward the percent."
+    },
+    byDay: [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({ date, checks: d.checks, checkingDevices: d.devices.size, newCheckingDevices: d.fresh.size, visitDevices: d.visitors.size })),
+    byVariant: rows(byVariant).map((r) => ({ variant: r.key, visitDevices: r.visitDevices, checkingDevices: r.checkingDevices, ownCheckPercent: rate(r.visitThenCheck, r.visitDevices) })),
+    byRef: rows(byRef).map((r) => ({ ref: r.key, visitDevices: r.visitDevices, checkingDevices: r.checkingDevices })),
+    byReferrer: rows(byReferrer).map((r) => ({ referrer: r.key, visitDevices: r.visitDevices, checkingDevices: r.checkingDevices }))
+  };
+}
+
 // src/store.ts
 import { createHash } from "node:crypto";
 function cleanSource(value) {
   return value === "screenshot" ? "screenshot" : "paste";
+}
+function cleanRef(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== "string") return null;
+  const ref = raw.trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,47}$/.test(ref) ? ref : null;
+}
+function cleanReferrer(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let host = raw.trim().toLowerCase();
+  try {
+    if (host.includes("/")) host = new URL(host).hostname;
+  } catch {
+    return null;
+  }
+  host = host.replace(/^www\./, "");
+  return /^[a-z0-9.-]{1,100}$/.test(host) && host.includes(".") ? host : null;
 }
 var sha256 = (s) => createHash("sha256").update(s).digest("hex");
 function hashPost(text) {
@@ -3712,6 +3939,7 @@ function groupKeyOf(text) {
 function cleanDeviceId(value) {
   return typeof value === "string" && /^[A-Za-z0-9-]{8,64}$/.test(value) ? value : null;
 }
+var ACTIVITY_LIMIT = 1e4;
 function createSupabaseStore(env) {
   const url = env.SUPABASE_URL?.replace(/\/+$/, "");
   const key = env.SUPABASE_SECRET_KEY;
@@ -3727,6 +3955,7 @@ function createSupabaseStore(env) {
     }
     return res;
   }
+  let trackingColumns = true;
   return {
     async findPost(hash) {
       const res = await rest(`posts?hash=eq.${hash}&select=result,extractor,version,checked_at&limit=1`);
@@ -3750,18 +3979,51 @@ function createSupabaseStore(env) {
         })
       });
     },
-    async logCheck({ postHash, source, device, cached }) {
-      await rest("checks", {
+    async logCheck({ postHash, source, device, cached, ref = null, referrer = null }) {
+      const base = { post_hash: postHash, source, device, cached, env: deployEnv };
+      const send2 = (row) => rest("checks", { method: "POST", headers: { prefer: "return=minimal" }, body: JSON.stringify(row) });
+      if (!trackingColumns) return void await send2(base);
+      try {
+        await send2({ ...base, ref, referrer });
+      } catch (error) {
+        if (!String(error).includes("column")) throw error;
+        trackingColumns = false;
+        await send2(base);
+      }
+    },
+    async logVisit({ device, ref, referrer }) {
+      await rest("visits", {
         method: "POST",
         headers: { prefer: "return=minimal" },
-        body: JSON.stringify({ post_hash: postHash, source, device, cached, env: deployEnv })
+        body: JSON.stringify({ device, ref, referrer, env: deployEnv })
       });
+    },
+    async activity(sinceIso) {
+      const since = encodeURIComponent(sinceIso);
+      const read = async (path) => await (await rest(path)).json();
+      const readChecks = (cols) => read(`checks?env=eq.production&created_at=gte.${since}&select=${cols}&order=created_at.asc&limit=${ACTIVITY_LIMIT}`);
+      const plain = "device,created_at,post_hash,cached";
+      const [checks, visits, earlier] = await Promise.all([
+        // Before 003_tracking.sql the ref and referrer columns don't exist; read without them.
+        trackingColumns ? readChecks(`${plain},ref,referrer`).catch(() => readChecks(plain)) : readChecks(plain),
+        read(`visits?env=eq.production&created_at=gte.${since}&select=device,ref,referrer,created_at&order=created_at.asc&limit=${ACTIVITY_LIMIT}`).catch(() => []),
+        // Devices already checking before the window: the team's own phones, set aside from the counts.
+        read(`checks?env=eq.production&created_at=lt.${since}&device=not.is.null&select=device,created_at&order=created_at.asc&limit=${ACTIVITY_LIMIT}`)
+      ]);
+      const firstSeen = {};
+      for (const row of earlier) if (row.device && !firstSeen[row.device]) firstSeen[row.device] = row.created_at;
+      return {
+        // Before 003_tracking.sql, checks have no ref or referrer columns.
+        checks: checks.map((c) => ({ ...c, ref: c.ref ?? null, referrer: c.referrer ?? null })),
+        visits,
+        firstSeen
+      };
     }
   };
 }
 
 // src/checker.ts
-var RESULT_VERSION = 11;
+var RESULT_VERSION = 12;
 var REUSE_FOR_MS = 6 * 60 * 60 * 1e3;
 var REUSE_MARKET_FOR_MS = 5 * 60 * 1e3;
 function reuseWindow(result) {
@@ -3821,7 +4083,7 @@ function createChecker({ fixtures, env }) {
     const hash = hashPost(postedAt ? `${text}
 
 posted: ${postedAt}` : text);
-    const log = (cached) => store.logCheck({ postHash: hash, source: meta.source ?? "paste", device: meta.device ?? null, cached }).catch((error) => console.error(error));
+    const log = (cached) => store.logCheck({ postHash: hash, source: meta.source ?? "paste", device: meta.device ?? null, cached, ref: meta.ref ?? null, referrer: meta.referrer ?? null }).catch((error) => console.error(error));
     let saved = null;
     try {
       saved = await store.findPost(hash);
@@ -3843,10 +4105,22 @@ posted: ${postedAt}` : text);
     await log(false);
     return { result, postHash: hash };
   }
+  async function visit(meta) {
+    if (!store) return;
+    await store.logVisit(meta);
+  }
+  async function stats(since, exclude = []) {
+    if (!store) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new InputError("Send the start day like ?stats=exp2&since=2026-11-20");
+    const data = await store.activity(nyMidnight(since));
+    return exp2Stats(data, { since, exclude });
+  }
   return {
     check,
     readScreenshot,
     snapshots,
+    visit,
+    stats,
     describe: () => [
       `extractor: ${extractor.name}`,
       `data: ${fixtures ? "demo fixtures" : "live SEC"}`,
@@ -3859,9 +4133,36 @@ posted: ${postedAt}` : text);
   };
 }
 
+// src/rateLimit.ts
+function createRateLimiter({ limit, windowMs, now = () => Date.now() }) {
+  const hits = /* @__PURE__ */ new Map();
+  let lastSweep = now();
+  return {
+    allow(key) {
+      const t = now();
+      if (t - lastSweep > windowMs) {
+        for (const [k, times] of hits) if (times[times.length - 1] <= t - windowMs) hits.delete(k);
+        lastSweep = t;
+      }
+      const recent = (hits.get(key) ?? []).filter((at) => at > t - windowMs);
+      if (recent.length >= limit) {
+        hits.set(key, recent);
+        return false;
+      }
+      recent.push(t);
+      hits.set(key, recent);
+      return true;
+    }
+  };
+}
+
 // src/vercel.ts
 var MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 var checker = null;
+var checksPerDevice = createRateLimiter({ limit: 30, windowMs: 10 * 60 * 1e3 });
+var screenshotsPerDevice = createRateLimiter({ limit: 10, windowMs: 10 * 60 * 1e3 });
+var perNetwork = createRateLimiter({ limit: 150, windowMs: 10 * 60 * 1e3 });
+var TOO_MANY = "You've run a lot of checks in the last few minutes. Wait a few minutes and try again.";
 function send(res, status, body, cache = "no-store") {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
@@ -3888,6 +4189,11 @@ async function readPayload(req) {
     return null;
   }
 }
+function networkOf(req) {
+  const forwarded = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+  return first || req.socket?.remoteAddress || "unknown";
+}
 async function handler(req, res) {
   const demo = (process.env.VERIFI_DEMO ?? process.env.HYPECHECK_DEMO) === "1";
   try {
@@ -3896,7 +4202,22 @@ async function handler(req, res) {
     return send(res, 500, { error: error instanceof Error ? error.message : "Server is not configured." });
   }
   if (req.method === "GET") {
-    const tickers = new URL(req.url ?? "/", "http://x").searchParams.get("tickers");
+    const params = new URL(req.url ?? "/", "http://x").searchParams;
+    const tickers = params.get("tickers");
+    if (params.get("stats") === "exp2") {
+      const key = process.env.VERIFI_STATS_KEY;
+      if (key && params.get("key") !== key) return send(res, 403, { error: "Add &key=<VERIFI_STATS_KEY> to see the counts." });
+      try {
+        const exclude = (params.get("exclude") ?? "").split(",").map((d) => d.trim()).filter(Boolean);
+        const stats = await checker.stats(params.get("since") ?? "", exclude);
+        if (!stats) return send(res, 503, { error: "Counts need the database (SUPABASE_URL and SUPABASE_SECRET_KEY)." });
+        return send(res, 200, stats);
+      } catch (error) {
+        if (error instanceof InputError) return send(res, 400, { error: error.message });
+        console.error(error);
+        return send(res, 500, { error: "Couldn't load the counts. Try again in a minute." });
+      }
+    }
     if (!tickers) return send(res, 200, { ok: true, mode: demo ? "demo" : "live" });
     try {
       return send(res, 200, { snapshots: await checker.snapshots(tickers) }, "public, s-maxage=600, stale-while-revalidate=1800");
@@ -3907,15 +4228,31 @@ async function handler(req, res) {
     }
   }
   if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
+  const device = cleanDeviceId(req.headers["x-verifi-device"] ?? req.headers["x-hypecheck-device"]);
+  const ref = cleanRef(req.headers["x-verifi-ref"]);
+  const referrer = cleanReferrer(req.headers["x-verifi-referrer"]);
+  const network = networkOf(req);
   try {
     const payload = await readPayload(req);
+    if (payload?.event === "visit") {
+      await checker.visit({ device, ref, referrer }).catch((error) => console.error(error));
+      return send(res, 200, { ok: true });
+    }
+    if (!perNetwork.allow(network)) return send(res, 429, { error: TOO_MANY });
     if (payload && "image" in payload) {
+      if (!screenshotsPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });
       return send(res, 200, await checker.readScreenshot(payload.image));
     }
     const text = payload?.text;
     if (typeof text !== "string") throw new InputError('Send JSON like {"text": "..."}');
-    const device = cleanDeviceId(req.headers["x-verifi-device"] ?? req.headers["x-hypecheck-device"]);
-    const { result, postHash } = await checker.check(text, { source: cleanSource(payload?.source), device, postedAt: typeof payload?.postedAt === "string" ? payload.postedAt : null });
+    if (!checksPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });
+    const { result, postHash } = await checker.check(text, {
+      source: cleanSource(payload?.source),
+      device,
+      ref,
+      referrer,
+      postedAt: typeof payload?.postedAt === "string" ? payload.postedAt : null
+    });
     send(res, 200, { ...result, postHash });
   } catch (error) {
     if (error instanceof InputError) return send(res, 400, { error: error.message });

@@ -110,11 +110,17 @@ export function sharedPostPeriod(claims: ExtractedClaim[], postText = ''): PostP
   return { fiscalYear: first.fiscalYear!, fiscalQuarter: first.fiscalQuarter, period: first.period ?? (first.fiscalQuarter ? 'quarter' : 'year') };
 }
 
+// "From a year earlier", "year over year", "vs the prior quarter": what growth is measured
+// against, not the period it is about. They don't stop a claim borrowing the post's period.
+const COMPARISON_WORDS =
+  /\b(?:(?:from|than|vs\.?|versus|compared (?:with|to)|over)\s+)?(?:a|the|one)\s+(?:year|quarter)\s+(?:earlier|ago|before|prior)\b|\b(?:(?:from|vs\.?|versus|compared (?:with|to))\s+)?(?:the\s+)?(?:prior|previous|same)\s+(?:year|quarter)(?:'s)?(?:\s+(?:period|quarter))?\b|\b(?:year|quarter)[- ]over[- ](?:year|quarter)\b|\b(?:yoy|qoq|y\/y|q\/q)\b/gi;
+
 function borrowsPeriod(c: ExtractedClaim, p: PostPeriod): boolean {
   if (!DATED_TYPES.includes(c.type) || c.fiscalQuarter !== null) return false;
+  const quote = c.quote.replace(COMPARISON_WORDS, ' ');
   // A stated period also fills in the quarter when the extractor took only its year.
-  if (p.stated) return (c.fiscalYear === null || c.fiscalYear === p.fiscalYear) && !EXPLICIT_PERIOD.test(c.quote);
-  return c.fiscalYear === null && !OWN_PERIOD.test(c.quote);
+  if (p.stated) return (c.fiscalYear === null || c.fiscalYear === p.fiscalYear) && !EXPLICIT_PERIOD.test(quote);
+  return c.fiscalYear === null && !OWN_PERIOD.test(quote);
 }
 
 function periodLabel(p: PostPeriod): string {
@@ -139,13 +145,17 @@ function claimKey(c: ExtractedClaim): string {
     : JSON.stringify([c.type, c.ticker, c.quote.toLowerCase().replace(/\W+/g, ' ').trim()]);
 }
 
-/** Drops repeats, keeping the first. */
+/**
+ * Drops repeats, keeping the first: the same facts, or the same words about the same
+ * company and kind of claim ("$4.7B to $5.0B" read as two figures shows as one card).
+ */
 export function dedupeClaims<T extends ExtractedClaim>(claims: T[]): T[] {
   const seen = new Set<string>();
   return claims.filter((c) => {
-    const key = claimKey(c);
-    if (seen.has(key)) return false;
-    seen.add(key);
+    // Same words, same claimed percent: one claim read twice (a range's two ends, or a repeat).
+    const keys = [claimKey(c), JSON.stringify(['quote', c.type, c.ticker, c.claimedPercent, c.quote.toLowerCase().replace(/\W+/g, ' ').trim()])];
+    if (keys.some((k) => seen.has(k))) return false;
+    keys.forEach((k) => seen.add(k));
     return true;
   });
 }

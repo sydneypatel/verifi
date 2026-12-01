@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { InputError } from '@verifi/check-core';
 import { NotConfiguredError, createChecker } from './checker';
 import { loadEnv } from './env';
-import { cleanDeviceId, cleanSource } from './store';
+import { cleanDeviceId, cleanRef, cleanReferrer, cleanSource } from './store';
 
 // The one endpoint every client calls:
 //   POST /api/check   { "text": "<post>", "source"?: "screenshot" }  ->  CheckResult plus postHash (or null)
@@ -23,7 +23,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
     'content-type': 'application/json',
     'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'content-type, x-verifi-device, x-hypecheck-device',
+    'access-control-allow-headers': 'content-type, x-verifi-device, x-hypecheck-device, x-verifi-ref, x-verifi-referrer',
     'access-control-allow-methods': 'POST, GET, OPTIONS',
   });
   res.end(JSON.stringify(body));
@@ -53,7 +53,19 @@ const server = createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   if (req.method === 'GET' && path === '/api/health') return send(res, 200, { ok: true, mode: checker.describe() });
   if (req.method === 'GET' && path === '/api/check') {
-    const tickers = new URL(req.url ?? '/', 'http://x').searchParams.get('tickers');
+    const params = new URL(req.url ?? '/', 'http://x').searchParams;
+    if (params.get('stats') === 'exp2') {
+      try {
+        const exclude = (params.get('exclude') ?? '').split(',').map((d) => d.trim()).filter(Boolean);
+        const stats = await checker.stats(params.get('since') ?? '', exclude);
+        return stats ? send(res, 200, stats) : send(res, 503, { error: 'Counts need the database (SUPABASE_URL and SUPABASE_SECRET_KEY).' });
+      } catch (error) {
+        if (error instanceof InputError) return send(res, 400, { error: error.message });
+        console.error(error);
+        return send(res, 500, { error: "Couldn't load the counts." });
+      }
+    }
+    const tickers = params.get('tickers');
     if (!tickers) return send(res, 200, { ok: true, mode: fixtures ? 'demo' : 'live' });
     try {
       return send(res, 200, { snapshots: await checker.snapshots(tickers) });
@@ -74,13 +86,19 @@ const server = createServer(async (req, res) => {
       throw new InputError('Send JSON like {"text": "..."}');
     }
     const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+    const device = cleanDeviceId(req.headers['x-verifi-device'] ?? req.headers['x-hypecheck-device']);
+    const ref = cleanRef(req.headers['x-verifi-ref']);
+    const referrer = cleanReferrer(req.headers['x-verifi-referrer']);
+    if (body.event === 'visit') {
+      await checker.visit({ device, ref, referrer }).catch((error) => console.error(error));
+      return send(res, 200, { ok: true });
+    }
     if ('image' in body) return send(res, 200, await checker.readScreenshot(body.image));
 
     const text = body.text;
     if (typeof text !== 'string') throw new InputError('Send JSON like {"text": "..."}');
 
-    const device = cleanDeviceId(req.headers['x-verifi-device'] ?? req.headers['x-hypecheck-device']);
-    const { result, postHash } = await checker.check(text, { source: cleanSource(body.source), device, postedAt: typeof body.postedAt === 'string' ? body.postedAt : null });
+    const { result, postHash } = await checker.check(text, { source: cleanSource(body.source), device, ref, referrer, postedAt: typeof body.postedAt === 'string' ? body.postedAt : null });
     send(res, 200, { ...result, postHash });
   } catch (error) {
     if (error instanceof InputError) return send(res, 400, { error: error.message });

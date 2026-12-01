@@ -16,6 +16,28 @@ export function cleanSource(value: unknown): CheckSource {
   return value === 'screenshot' ? 'screenshot' : 'paste';
 }
 
+/** A link tag like "c2-07-A" or "warm-sp". Anything else is dropped. */
+export function cleanRef(value: unknown): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return null;
+  const ref = raw.trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,47}$/.test(ref) ? ref : null;
+}
+
+/** The host a click came from ("t.co", "reddit.com"), never a full URL. */
+export function cleanReferrer(value: unknown): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let host = raw.trim().toLowerCase();
+  try {
+    if (host.includes('/')) host = new URL(host).hostname;
+  } catch {
+    return null;
+  }
+  host = host.replace(/^www\./, '');
+  return /^[a-z0-9.-]{1,100}$/.test(host) && host.includes('.') ? host : null;
+}
+
 export interface SavedPost {
   result: CheckResult;
   extractor: string;
@@ -23,10 +45,23 @@ export interface SavedPost {
   checkedAt: string;
 }
 
+/** One logged check or visit, as read back for the experiment counts. */
+export interface ActivityRow {
+  device: string | null;
+  ref: string | null;
+  referrer: string | null;
+  created_at: string;
+  post_hash?: string;
+  cached?: boolean;
+}
+
 export interface CheckStore {
   findPost(hash: string): Promise<SavedPost | null>;
   savePost(post: { hash: string; text: string; result: CheckResult; extractor: string; version: number }): Promise<void>;
-  logCheck(entry: { postHash: string; source: CheckSource; device: string | null; cached: boolean }): Promise<void>;
+  logCheck(entry: { postHash: string; source: CheckSource; device: string | null; cached: boolean; ref?: string | null; referrer?: string | null }): Promise<void>;
+  logVisit(entry: { device: string | null; ref: string | null; referrer: string | null }): Promise<void>;
+  /** Production checks and visits since a moment, oldest first, for the Experiment 2 counts. */
+  activity(sinceIso: string): Promise<{ checks: ActivityRow[]; visits: ActivityRow[]; firstSeen: Record<string, string> }>;
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -60,6 +95,9 @@ export function cleanDeviceId(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(value) ? value : null;
 }
 
+// Rows read back per table for the counts. Far above the class-project volume.
+const ACTIVITY_LIMIT = 10000;
+
 export function createSupabaseStore(env: Record<string, string | undefined>): CheckStore | null {
   const url = env.SUPABASE_URL?.replace(/\/+$/, '');
   const key = env.SUPABASE_SECRET_KEY;
@@ -78,6 +116,9 @@ export function createSupabaseStore(env: Record<string, string | undefined>): Ch
     }
     return res;
   }
+
+  // Until 003_tracking.sql is run, the ref and referrer columns don't exist. Checks still log without them.
+  let trackingColumns = true;
 
   return {
     async findPost(hash) {
@@ -104,12 +145,48 @@ export function createSupabaseStore(env: Record<string, string | undefined>): Ch
       });
     },
 
-    async logCheck({ postHash, source, device, cached }) {
-      await rest('checks', {
+    async logCheck({ postHash, source, device, cached, ref = null, referrer = null }) {
+      const base = { post_hash: postHash, source, device, cached, env: deployEnv };
+      const send = (row: Record<string, unknown>) => rest('checks', { method: 'POST', headers: { prefer: 'return=minimal' }, body: JSON.stringify(row) });
+      if (!trackingColumns) return void (await send(base));
+      try {
+        await send({ ...base, ref, referrer });
+      } catch (error) {
+        // 003_tracking.sql not run yet: log the check the old way and stop sending the new columns.
+        if (!String(error).includes('column')) throw error;
+        trackingColumns = false;
+        await send(base);
+      }
+    },
+
+    async logVisit({ device, ref, referrer }) {
+      await rest('visits', {
         method: 'POST',
         headers: { prefer: 'return=minimal' },
-        body: JSON.stringify({ post_hash: postHash, source, device, cached, env: deployEnv }),
+        body: JSON.stringify({ device, ref, referrer, env: deployEnv }),
       });
+    },
+
+    async activity(sinceIso) {
+      const since = encodeURIComponent(sinceIso);
+      const read = async (path: string) => (await (await rest(path)).json()) as ActivityRow[];
+      const readChecks = (cols: string) => read(`checks?env=eq.production&created_at=gte.${since}&select=${cols}&order=created_at.asc&limit=${ACTIVITY_LIMIT}`);
+      const plain = 'device,created_at,post_hash,cached';
+      const [checks, visits, earlier] = await Promise.all([
+        // Before 003_tracking.sql the ref and referrer columns don't exist; read without them.
+        trackingColumns ? readChecks(`${plain},ref,referrer`).catch(() => readChecks(plain)) : readChecks(plain),
+        read(`visits?env=eq.production&created_at=gte.${since}&select=device,ref,referrer,created_at&order=created_at.asc&limit=${ACTIVITY_LIMIT}`).catch(() => []),
+        // Devices already checking before the window: the team's own phones, set aside from the counts.
+        read(`checks?env=eq.production&created_at=lt.${since}&device=not.is.null&select=device,created_at&order=created_at.asc&limit=${ACTIVITY_LIMIT}`),
+      ]);
+      const firstSeen: Record<string, string> = {};
+      for (const row of earlier) if (row.device && !firstSeen[row.device]) firstSeen[row.device] = row.created_at;
+      return {
+        // Before 003_tracking.sql, checks have no ref or referrer columns.
+        checks: checks.map((c) => ({ ...c, ref: c.ref ?? null, referrer: c.referrer ?? null })),
+        visits,
+        firstSeen,
+      };
     },
   };
 }

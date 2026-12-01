@@ -23,7 +23,9 @@ const HOURS: Record<NonNullable<CalendarReport['hour']>, string> = {
 const PROVIDER_NOTE = ' Consensus figures differ slightly between data providers.';
 
 // "Management forecasting $21.7B", "FY26 guide $920-950M": the company's own outlook.
-const GUIDANCE = /\b(?:guid(?:e|ed|es|ance|ing)|forecast(?:s|ed|ing)?|outlook|management (?:expects?|sees|projects?)|the company (?:expects?|sees|projects?))\b/i;
+// "Which implies $4.7B to $5.0B in Q4", "raised to $13.0B to $13.3B": worked out from the company's outlook too.
+const GUIDANCE =
+  /\b(?:guid(?:e|ed|es|ance|ing)|forecast(?:s|ed|ing)?|outlook|management (?:expects?|sees|projects?)|the company (?:expects?|sees|projects?)|impl(?:y|ies|ied|ying)|(?:raised|lowered|cut|lifted|boosted) (?:it|its|the)?\s*(?:\w+\s+)?(?:to|range))\b/i;
 // "FY27E EPS", "full-year revenue", "2027 consensus": not one quarter's report.
 const FULL_YEAR = /\bFY\s?'?\d{2,4}E?\b|\bfull[- ]year\b|\bannual\b|\bfor the year\b|\b20\d\dE\b/i;
 // "$1.1 billion below expectations", "beat estimates by $0.20": a gap, not the consensus.
@@ -70,6 +72,13 @@ export function evaluateCalendarClaim(claim: Claim, evidence: CalendarEvidence, 
   }
 
   // Consensus estimate. The calendar has the analysts' quarterly consensus only.
+  // A quarter the post names that isn't this report's: never compare one quarter's figure with another's consensus.
+  if (claim.fiscalQuarter && report.fiscalQuarter && claim.fiscalQuarter !== report.fiscalQuarter) {
+    return {
+      verdict: 'cant_check',
+      reason: `The post is about Q${claim.fiscalQuarter}, but the report near the post is ${about}, so its consensus isn't the right comparison.`,
+    };
+  }
   if (GUIDANCE.test(claim.quote)) {
     return { verdict: 'cant_check', reason: `This is the company's own forecast (guidance), not the analysts' consensus. Verifi doesn't check guidance yet.` };
   }

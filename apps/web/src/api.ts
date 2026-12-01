@@ -1,5 +1,6 @@
 import type { CheckResult, TickerSnapshot } from '@verifi/check-core';
 import { getDeviceId } from './storage';
+import { arrivalHeaders } from './tracking';
 
 // Empty in dev (Vite proxies /api). Set VITE_API_URL when the API is hosted elsewhere.
 const BASE = import.meta.env.VITE_API_URL ?? '';
@@ -36,7 +37,7 @@ export async function readScreenshot(image: string): Promise<{ text: string; pos
   try {
     res = await fetch(`${BASE}/api/check`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-verifi-device': getDeviceId(), ...arrivalHeaders() },
       body: JSON.stringify({ image }),
     });
   } catch {
@@ -63,7 +64,8 @@ export async function checkPost(text: string, source: PostSource = 'paste', post
       method: 'POST',
       // The device id is a random value from this browser, so the server can tell
       // "5 checks from 5 phones" apart from "5 checks from one phone".
-      headers: { 'content-type': 'application/json', 'x-verifi-device': getDeviceId() },
+      // The ref and referrer headers tie the check to the link this device first came from (tracking.ts).
+      headers: { 'content-type': 'application/json', 'x-verifi-device': getDeviceId(), ...arrivalHeaders() },
       body: JSON.stringify({ text, source, ...(postedAt?.trim() ? { postedAt: postedAt.trim() } : {}) }),
     });
   } catch {

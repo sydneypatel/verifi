@@ -104,6 +104,32 @@ export function onFileBy(periods: ReportedPeriod[], postedAt: string | null): Re
   return periods.filter((p) => (p.firstFiled ?? p.filing.filed) <= postedAt);
 }
 
+// A company announces a quarter in an earnings release 3 to 6 weeks after it ends,
+// and files the 10-Q days or weeks later. SEC data dates a quarter by the 10-Q, so
+// a post written between the two ("$CRWV reported Q3 today") looks older than it is.
+const RELEASE_MIN_AGE_DAYS = 14;
+const FILED_WITHIN_DAYS = 21;
+const plusDays = (day: string, n: number) => new Date(toTime(day) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The periods that had been reported (announced) by the post's day: on file by then,
+ * or ended at least two weeks before it and filed within three weeks after it, which
+ * means the earnings release came out around the post. Without a post date, everything.
+ */
+export function reportedBy(periods: ReportedPeriod[], postedAt: string | null): ReportedPeriod[] {
+  if (!postedAt) return periods;
+  return periods.filter((p) => {
+    const filed = p.firstFiled ?? p.filing.filed;
+    if (filed <= postedAt) return true;
+    return plusDays(p.end, RELEASE_MIN_AGE_DAYS) <= postedAt && filed <= plusDays(postedAt, FILED_WITHIN_DAYS);
+  });
+}
+
+/** True when a period counts as reported by the post's day only because its 10-Q came later. */
+export function filedAfterPost(p: ReportedPeriod, postedAt: string | null): boolean {
+  return Boolean(postedAt) && (p.firstFiled ?? p.filing.filed) > postedAt!;
+}
+
 export function periodWords(p: ReportedPeriod): string {
   if (p.kind === 'year') return `the fiscal year ended ${formatDate(p.end)}`;
   const label = p.fiscalQuarter && p.fiscalYear ? ` (fiscal Q${p.fiscalQuarter} ${p.fiscalYear})` : '';

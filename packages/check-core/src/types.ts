@@ -250,6 +250,13 @@ export interface PriceHistoryEvidence extends EvidenceBase {
   postPrice?: { price: number; time: string; session: 'pre_market' | 'regular' | 'after_hours'; low: number; high: number };
   /** Market value on the session, estimated from today's value and the price change since. */
   marketCap?: number;
+  /** True when the post was made after that session's close, so it saw the whole day: no mid-session leeway. */
+  postedAfterClose?: boolean;
+  /**
+   * For "in a single day" (not "today"): the move on the full session before the post's,
+   * since a post written the morning after a big drop is usually about that drop.
+   */
+  priorDay?: { label: string; from: PricePoint; to: PricePoint; percent: number; valueChange?: number };
   /** Why the claim's span or reference can't be measured from the history. */
   unavailable?: string;
 }

@@ -4,7 +4,7 @@ import type { Evaluation, EvidenceSource } from '../types';
 import { SecClient, filingUrl } from './client';
 import { newestFiling, withRelease, type EarningsReleases } from './releases';
 import { REVENUE_CONCEPTS } from './revenueFacts';
-import { isYear, namedQuarters, notFiledYet, upcomingNamedQuarter, onFileBy, periodWords, quarterAfter, toReported, yearAfter } from './periods';
+import { filedAfterPost, isYear, namedQuarters, notFiledYet, upcomingNamedQuarter, reportedBy, periodWords, quarterAfter, toReported, yearAfter } from './periods';
 import { buildSeries } from './series';
 
 // Checks dollar figures a post says a company reported: "Q2 revenue of $11.5B",
@@ -61,14 +61,14 @@ function figuresFor(quarters: ReportedPeriod[], years: ReportedPeriod[]): Eviden
  *  - targets: the periods the post points at. Matching one means the claim holds up.
  *  - alternates: periods a reader would not assume. Matching one means the claim misleads.
  *  - missing / notFiled: why there is nothing to compare.
- * With a post date, "the latest quarter" is the latest one reported by that day.
+ * With a post date, "the latest quarter" is the latest one reported (announced) by that day.
  */
 function resolvePeriods(
   claim: Claim,
   evidence: FigureEvidence,
 ): { targets: ReportedPeriod[]; alternates: ReportedPeriod[]; missing?: string; notFiled?: string } {
-  const quarters = onFileBy(evidence.quarters, claim.postedAt);
-  const years = onFileBy(evidence.years, claim.postedAt);
+  const quarters = reportedBy(evidence.quarters, claim.postedAt);
+  const years = reportedBy(evidence.years, claim.postedAt);
   const latestQuarter = quarters[0];
   const latestYear = years[0];
   const some = (...periods: Array<ReportedPeriod | undefined>) => periods.filter((p): p is ReportedPeriod => Boolean(p));
@@ -152,7 +152,10 @@ export function evaluateFigureClaim(claim: Claim, evidence: FigureEvidence): Eva
 
   const hit = targets.find((p) => within(claimed, p.value, TIGHT));
   if (hit) {
-    return { verdict: 'holds_up', reason: `The company reported ${reported(hit)}.${calculated(hit)}`, citation: citationFor(evidence, hit) };
+    const release = filedAfterPost(hit, claim.postedAt)
+      ? ' The 10-Q for that quarter was filed after the post; the company announced these figures in its earnings release around the post date.'
+      : '';
+    return { verdict: 'holds_up', reason: `The company reported ${reported(hit)}.${calculated(hit)}${release}`, citation: citationFor(evidence, hit) };
   }
 
   // The closest of the periods the post could mean is the one to show.
@@ -172,7 +175,7 @@ export function evaluateFigureClaim(claim: Claim, evidence: FigureEvidence): Eva
     return { verdict: 'misleading', reason: `Close, but ${how}. ${actual}`, citation };
   }
 
-  const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(onFileBy(evidence.quarters, claim.postedAt), claim.fiscalQuarter) : null;
+  const upcoming = claim.fiscalQuarter && !claim.fiscalYear ? upcomingNamedQuarter(reportedBy(evidence.quarters, claim.postedAt), claim.fiscalQuarter) : null;
   if (upcoming) {
     return { verdict: 'cant_check', reason: `${notFiledYet(upcoming, evidence.quarters[0], evidence.ticker)} The post is likely about ${upcoming}, not the Q${claim.fiscalQuarter} a year earlier.` };
   }
