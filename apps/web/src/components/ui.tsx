@@ -117,7 +117,7 @@ export function Disclaimer({ children }: { children?: ReactNode }) {
   );
 }
 
-export type Tab = 'check' | 'history' | 'tickers';
+export type Tab = 'check' | 'explore' | 'history' | 'tickers';
 
 const TABS: { id: Tab; label: string; path: ReactNode }[] = [
   {
@@ -128,6 +128,16 @@ const TABS: { id: Tab; label: string; path: ReactNode }[] = [
         <circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="2" />
         <path d="M15.2 15.2L19.5 19.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
         <path d="M7 10.2l2 2 4-4.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+  },
+  {
+    id: 'explore',
+    label: 'Explore',
+    path: (
+      <>
+        <circle cx="11" cy="11" r="8" stroke="currentColor" strokeWidth="1.9" />
+        <path d="M14.2 7.8l-1.9 4.5-4.5 1.9 1.9-4.5z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
       </>
     ),
   },

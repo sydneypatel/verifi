@@ -89,3 +89,69 @@ export async function fetchSnapshots(tickers: string[]): Promise<TickerSnapshot[
   if (!res.ok || !Array.isArray(data?.snapshots)) throw new Error(data?.error ?? "Couldn't load today's numbers.");
   return data.snapshots;
 }
+
+
+// ---------- Explore ----------
+
+export interface NewsItem {
+  id: string;
+  headline: string;
+  source: string;
+  url: string;
+  publishedAt: string;
+  summary: string;
+  tickers: string[];
+}
+
+export interface MarketCard {
+  symbol: string;
+  label: string;
+  price: number;
+  changePercent: number;
+}
+
+export interface SharedPost {
+  hash: string;
+  text: string;
+  tickers: string[];
+  sharedAt: string;
+  result: CheckResult;
+}
+
+export interface ExploreFeed {
+  market: MarketCard[];
+  news: NewsItem[];
+  posts: SharedPost[];
+  updatedAt: string;
+}
+
+/** Market cards, news and posts people shared. */
+export async function getExplore(): Promise<ExploreFeed> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api/check?explore=1`);
+  } catch {
+    throw new Error("Can't reach Verifi. Check your connection and try again.");
+  }
+  const data = (await res.json().catch(() => null)) as (ExploreFeed & { error?: string }) | null;
+  if (!res.ok || !data) throw new Error(data?.error ?? "Couldn't load Explore. Try again in a minute.");
+  return { market: data.market ?? [], news: data.news ?? [], posts: data.posts ?? [], updatedAt: data.updatedAt };
+}
+
+/** Shares a checked post to Explore, so others can see it and its verdicts. Never who shared it. */
+export async function shareToExplore(hash: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api/check`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-verifi-device': getDeviceId() },
+      body: JSON.stringify({ event: 'share', hash }),
+    });
+  } catch {
+    throw new Error("Can't reach Verifi. Check your connection and try again.");
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(data?.error ?? "Couldn't share it. Try again in a minute.");
+  }
+}

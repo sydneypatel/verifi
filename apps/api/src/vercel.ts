@@ -16,6 +16,8 @@ import { cleanDeviceId, cleanRef, cleanReferrer, cleanSource } from './store';
 //   POST /api/check  { "image": "data:..." } -> { text, platform }: the post text read from a screenshot.
 //                                               Nothing is checked or saved; the app shows the text first.
 //   POST /api/check  { "event": "visit" }    -> { ok }: logs that the app opened (device, ?ref= tag, referring site)
+//   GET  /api/check?explore=1                 -> the Explore feed: market cards, news, posts people shared
+//   POST /api/check  { "event": "share", "hash": "..." } -> { ok }: shares a checked post to Explore
 //
 // Headers the web app sends: x-verifi-device (random browser id), x-verifi-ref (the ?ref= tag it
 // first arrived with) and x-verifi-referrer (the site the click came from).
@@ -41,6 +43,7 @@ let checker: Checker | null = null;
 // A class or study room on one Wi-Fi stays well under the network limit.
 const checksPerDevice = createRateLimiter({ limit: 30, windowMs: 10 * 60 * 1000 });
 const screenshotsPerDevice = createRateLimiter({ limit: 10, windowMs: 10 * 60 * 1000 });
+const sharesPerDevice = createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1000 });
 const perNetwork = createRateLimiter({ limit: 150, windowMs: 10 * 60 * 1000 });
 const TOO_MANY = "You've run a lot of checks in the last few minutes. Wait a few minutes and try again.";
 
@@ -113,6 +116,16 @@ export default async function handler(req: VercelRequest, res: ServerResponse): 
       }
     }
 
+    if (params.get('explore')) {
+      try {
+        // Vercel's edge keeps the feed for a minute, so a full room opening Explore costs one call.
+        return send(res, 200, await checker.explore(), 'public, s-maxage=60, stale-while-revalidate=300');
+      } catch (error) {
+        console.error(error);
+        return send(res, 500, { error: "Couldn't load Explore. Try again in a minute." });
+      }
+    }
+
     if (!tickers) return send(res, 200, { ok: true, mode: demo ? 'demo' : 'live' });
     try {
       // Vercel's edge keeps each ticker list for 10 minutes, so many phones cost one set of Finnhub calls.
@@ -140,6 +153,12 @@ export default async function handler(req: VercelRequest, res: ServerResponse): 
     }
 
     if (!perNetwork.allow(network)) return send(res, 429, { error: TOO_MANY });
+
+    if (payload?.event === 'share') {
+      if (!sharesPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });
+      const ok = await checker.share(payload.hash);
+      return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "That check isn't saved, so it can't be shared. Check the post again, then share." });
+    }
 
     if (payload && 'image' in payload) {
       if (!screenshotsPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });

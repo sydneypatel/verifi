@@ -12,6 +12,8 @@ export interface HistoryEntry {
   hash?: string;
   /** True once this entry is saved to the signed-in account. */
   synced?: boolean;
+  /** True once this post was shared to Explore from this device. */
+  shared?: boolean;
 }
 
 const HISTORY_KEY = 'verifi.history.v1';

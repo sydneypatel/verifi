@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { cleanPostText, type CheckResult } from '@verifi/check-core';
+import type { SharedRow } from './explore';
 
 // Saves checks to Supabase and reuses recent results for the same post.
 // Talks to Supabase's REST API with fetch, so the bundled serverless file has no extra dependencies.
@@ -60,6 +61,10 @@ export interface CheckStore {
   savePost(post: { hash: string; text: string; result: CheckResult; extractor: string; version: number }): Promise<void>;
   logCheck(entry: { postHash: string; source: CheckSource; device: string | null; cached: boolean; ref?: string | null; referrer?: string | null }): Promise<void>;
   logVisit(entry: { device: string | null; ref: string | null; referrer: string | null }): Promise<void>;
+  /** Marks a saved post as shared to Explore (first share wins). False if no saved post has that id. */
+  sharePost(hash: string): Promise<boolean>;
+  /** The newest posts shared to Explore and not hidden. Empty until 004_explore.sql is run. */
+  sharedPosts(limit: number): Promise<SharedRow[]>;
   /** Production checks and visits since a moment, oldest first, for the Experiment 2 counts. */
   activity(sinceIso: string): Promise<{ checks: ActivityRow[]; visits: ActivityRow[]; firstSeen: Record<string, string> }>;
 }
@@ -165,6 +170,23 @@ export function createSupabaseStore(env: Record<string, string | undefined>): Ch
         headers: { prefer: 'return=minimal' },
         body: JSON.stringify({ device, ref, referrer, env: deployEnv }),
       });
+    },
+
+    async sharePost(hash) {
+      // Only the first share sets the time; sharing again changes nothing.
+      const res = await rest(`posts?hash=eq.${hash}&shared_at=is.null`, {
+        method: 'PATCH',
+        headers: { prefer: 'return=representation' },
+        body: JSON.stringify({ shared_at: new Date().toISOString() }),
+      });
+      if (((await res.json()) as unknown[]).length > 0) return true;
+      const exists = await rest(`posts?hash=eq.${hash}&select=hash&limit=1`);
+      return ((await exists.json()) as unknown[]).length > 0;
+    },
+
+    async sharedPosts(limit) {
+      const res = await rest(`posts?shared_at=not.is.null&hidden=eq.false&select=hash,text,tickers,result,shared_at&order=shared_at.desc&limit=${limit}`);
+      return (await res.json()) as SharedRow[];
     },
 
     async activity(sinceIso) {

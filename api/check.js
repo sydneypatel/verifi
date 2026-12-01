@@ -2589,6 +2589,11 @@ var FinnhubClient = class {
     const data = await this.get("/calendar/earnings", { from, to, symbol });
     return Array.isArray(data?.earningsCalendar) ? data.earningsCalendar : [];
   }
+  /** The latest market news (category "general"), newest first. Raw; the API cleans it. */
+  async marketNews() {
+    const rows = await this.get("/news", { category: "general" });
+    return Array.isArray(rows) ? rows : [];
+  }
   /** The last four quarters of EPS, actual vs the analyst estimate, newest first. */
   async earnings(symbol) {
     const rows = await this.get("/stock/earnings", { symbol });
@@ -3998,6 +4003,20 @@ function createSupabaseStore(env) {
         body: JSON.stringify({ device, ref, referrer, env: deployEnv })
       });
     },
+    async sharePost(hash) {
+      const res = await rest(`posts?hash=eq.${hash}&shared_at=is.null`, {
+        method: "PATCH",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify({ shared_at: (/* @__PURE__ */ new Date()).toISOString() })
+      });
+      if ((await res.json()).length > 0) return true;
+      const exists = await rest(`posts?hash=eq.${hash}&select=hash&limit=1`);
+      return (await exists.json()).length > 0;
+    },
+    async sharedPosts(limit) {
+      const res = await rest(`posts?shared_at=not.is.null&hidden=eq.false&select=hash,text,tickers,result,shared_at&order=shared_at.desc&limit=${limit}`);
+      return await res.json();
+    },
     async activity(sinceIso) {
       const since = encodeURIComponent(sinceIso);
       const read = async (path) => await (await rest(path)).json();
@@ -4021,6 +4040,58 @@ function createSupabaseStore(env) {
     }
   };
 }
+
+// src/explore.ts
+var MARKET_SYMBOLS = [
+  { symbol: "SPY", label: "S&P 500" },
+  { symbol: "QQQ", label: "Nasdaq 100" },
+  { symbol: "DIA", label: "Dow" }
+];
+var MAX_NEWS = 15;
+var MAX_SUMMARY = 280;
+var MAX_POST_TEXT = 600;
+var clip = (s, max) => s.length > max ? `${s.slice(0, max - 1).trimEnd()}\u2026` : s;
+function cleanNews(raw, now = Date.now()) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const items = [];
+  for (const r of raw) {
+    const headline = typeof r?.headline === "string" ? r.headline.trim() : "";
+    const url = typeof r?.url === "string" ? r.url.trim() : "";
+    const seconds = typeof r?.datetime === "number" ? r.datetime : NaN;
+    if (!headline || !/^https:\/\//i.test(url) || !Number.isFinite(seconds)) continue;
+    const ms = seconds * 1e3;
+    if (ms > now + 60 * 60 * 1e3 || ms < now - 7 * 24 * 60 * 60 * 1e3) continue;
+    const key = headline.toLowerCase().replace(/\W+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const tickers = (typeof r.related === "string" ? r.related : "").split(",").map((t) => t.trim().toUpperCase()).filter((t) => /^[A-Z]{1,5}(\.[A-Z])?$/.test(t)).slice(0, 3);
+    items.push({
+      id: String(r.id ?? key),
+      headline: clip(headline, 200),
+      source: typeof r.source === "string" && r.source.trim() ? r.source.trim() : "News",
+      url,
+      publishedAt: new Date(ms).toISOString(),
+      summary: clip(typeof r.summary === "string" ? r.summary.trim() : "", MAX_SUMMARY),
+      tickers
+    });
+  }
+  return items.sort((a, b) => a.publishedAt < b.publishedAt ? 1 : -1).slice(0, MAX_NEWS);
+}
+function marketCard(symbol, label, quote) {
+  if (!quote || typeof quote.c !== "number" || quote.c <= 0 || typeof quote.dp !== "number") return null;
+  return { symbol, label, price: quote.c, changePercent: Math.round(quote.dp * 100) / 100 };
+}
+function cleanShared(rows) {
+  return rows.filter((r) => r.result && r.result.summary && r.result.summary.checkable > 0 && (r.tickers?.length || r.result.tickers?.length)).map((r) => ({
+    hash: r.hash,
+    text: clip(r.text, MAX_POST_TEXT),
+    tickers: (r.tickers?.length ? r.tickers : r.result.tickers).slice(0, 4),
+    sharedAt: r.shared_at,
+    result: r.result
+  }));
+}
+var isPostHash = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 // src/checker.ts
 var RESULT_VERSION = 12;
@@ -4115,12 +4186,39 @@ posted: ${postedAt}` : text);
     const data = await store.activity(nyMidnight(since));
     return exp2Stats(data, { since, exclude });
   }
+  const FEED_TTL_MS = 5 * 60 * 1e3;
+  let feedCache = null;
+  async function marketAndNews() {
+    if (feedCache && Date.now() - feedCache.at < FEED_TTL_MS) return feedCache;
+    if (!finnhub || fixtures) return { market: [], news: [] };
+    const [news, ...quotes] = await Promise.all([
+      finnhub.marketNews().then((raw) => cleanNews(raw)).catch((error) => (console.error(error), [])),
+      ...MARKET_SYMBOLS.map((m) => finnhub.quote(m.symbol).then((q2) => marketCard(m.symbol, m.label, q2)).catch(() => null))
+    ]);
+    const market = quotes.filter((q2) => q2 !== null);
+    if (news.length && market.length) feedCache = { at: Date.now(), market, news };
+    return { market, news };
+  }
+  async function explore() {
+    const [feed, rows] = await Promise.all([
+      marketAndNews(),
+      store ? store.sharedPosts(30).catch((error) => (console.error(error), [])) : Promise.resolve([])
+    ]);
+    return { ...feed, posts: cleanShared(rows).slice(0, 20), updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  }
+  async function share(hash) {
+    if (!isPostHash(hash)) throw new InputError('Send the post id like {"event":"share","hash":"..."}');
+    if (!store) return false;
+    return store.sharePost(hash);
+  }
   return {
     check,
     readScreenshot,
     snapshots,
     visit,
     stats,
+    explore,
+    share,
     describe: () => [
       `extractor: ${extractor.name}`,
       `data: ${fixtures ? "demo fixtures" : "live SEC"}`,
@@ -4161,6 +4259,7 @@ var MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 var checker = null;
 var checksPerDevice = createRateLimiter({ limit: 30, windowMs: 10 * 60 * 1e3 });
 var screenshotsPerDevice = createRateLimiter({ limit: 10, windowMs: 10 * 60 * 1e3 });
+var sharesPerDevice = createRateLimiter({ limit: 20, windowMs: 10 * 60 * 1e3 });
 var perNetwork = createRateLimiter({ limit: 150, windowMs: 10 * 60 * 1e3 });
 var TOO_MANY = "You've run a lot of checks in the last few minutes. Wait a few minutes and try again.";
 function send(res, status, body, cache = "no-store") {
@@ -4219,6 +4318,14 @@ async function handler(req, res) {
         return send(res, 500, { error: "Couldn't load the counts. Try again in a minute.", detail });
       }
     }
+    if (params.get("explore")) {
+      try {
+        return send(res, 200, await checker.explore(), "public, s-maxage=60, stale-while-revalidate=300");
+      } catch (error) {
+        console.error(error);
+        return send(res, 500, { error: "Couldn't load Explore. Try again in a minute." });
+      }
+    }
     if (!tickers) return send(res, 200, { ok: true, mode: demo ? "demo" : "live" });
     try {
       return send(res, 200, { snapshots: await checker.snapshots(tickers) }, "public, s-maxage=600, stale-while-revalidate=1800");
@@ -4240,6 +4347,11 @@ async function handler(req, res) {
       return send(res, 200, { ok: true });
     }
     if (!perNetwork.allow(network)) return send(res, 429, { error: TOO_MANY });
+    if (payload?.event === "share") {
+      if (!sharesPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });
+      const ok = await checker.share(payload.hash);
+      return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "That check isn't saved, so it can't be shared. Check the post again, then share." });
+    }
     if (payload && "image" in payload) {
       if (!screenshotsPerDevice.allow(device ?? network)) return send(res, 429, { error: TOO_MANY });
       return send(res, 200, await checker.readScreenshot(payload.image));

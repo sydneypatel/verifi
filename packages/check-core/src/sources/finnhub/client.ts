@@ -90,6 +90,12 @@ export class FinnhubClient {
     return Array.isArray(data?.earningsCalendar) ? data!.earningsCalendar! : [];
   }
 
+  /** The latest market news (category "general"), newest first. Raw; the API cleans it. */
+  async marketNews(): Promise<unknown[]> {
+    const rows = await this.get<unknown[] | null>('/news', { category: 'general' });
+    return Array.isArray(rows) ? rows : [];
+  }
+
   /** The last four quarters of EPS, actual vs the analyst estimate, newest first. */
   async earnings(symbol: string): Promise<FinnhubEarnings[]> {
     const rows = await this.get<FinnhubEarnings[] | null>('/stock/earnings', { symbol });

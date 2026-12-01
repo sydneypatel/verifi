@@ -12,8 +12,9 @@ import {
   removeHistory,
   signOut,
 } from './account';
-import { checkPost, getMode, readScreenshot, type Mode } from './api';
+import { checkPost, getMode, readScreenshot, shareToExplore, type Mode, type SharedPost } from './api';
 import { Account } from './components/Account';
+import { Explore } from './components/Explore';
 import { History } from './components/History';
 import { Home } from './components/Home';
 import { Receipt } from './components/Receipt';
@@ -37,12 +38,13 @@ type View =
   | { name: 'home' }
   | { name: 'results'; entryId: string; from: Tab }
   | { name: 'receipt'; entryId: string; index: number; from: Tab }
+  | { name: 'explore' }
   | { name: 'history' }
   | { name: 'tickers' }
   | { name: 'account'; from: Tab };
 
 function tabOf(view: View): Tab {
-  if (view.name === 'history' || view.name === 'tickers') return view.name;
+  if (view.name === 'history' || view.name === 'tickers' || view.name === 'explore') return view.name;
   if (view.name === 'home') return 'check';
   return view.from;
 }
@@ -50,6 +52,7 @@ function tabOf(view: View): Tab {
 function viewFor(tab: Tab): View {
   if (tab === 'check') return { name: 'home' };
   if (tab === 'history') return { name: 'history' };
+  if (tab === 'explore') return { name: 'explore' };
   return { name: 'tickers' };
 }
 
@@ -232,6 +235,24 @@ export function App() {
     await signOut();
   }
 
+  /** Opens a post from Explore: the copy already in History, or a new History entry with its saved result. */
+  function openShared(post: SharedPost) {
+    const existing = history.find((e) => e.hash === post.hash);
+    if (existing) {
+      setView({ name: 'results', entryId: existing.id, from: 'explore' });
+      return;
+    }
+    const entry = { ...newEntry(post.text, post.result, post.hash), shared: true };
+    setHistory((h) => [entry, ...h]);
+    setView({ name: 'results', entryId: entry.id, from: 'explore' });
+    if (userId) addHistory(userId, [post.hash]).catch(logSyncError);
+  }
+
+  async function shareEntry(id: string, hash: string) {
+    await shareToExplore(hash);
+    setHistory((h) => h.map((e) => (e.id === id ? { ...e, shared: true } : e)));
+  }
+
   function selectTab(tab: Tab) {
     setView(viewFor(tab));
   }
@@ -248,6 +269,8 @@ export function App() {
         result={entry.result}
         onBack={() => selectTab(view.from)}
         onOpenClaim={(index) => setView({ name: 'receipt', entryId: entry.id, index, from: view.from })}
+        shared={Boolean(entry.shared)}
+        onShare={entry.hash ? () => shareEntry(entry.id, entry.hash!) : undefined}
       />
     );
   } else if (view.name === 'receipt' && entry) {
@@ -261,6 +284,8 @@ export function App() {
     );
   } else if (view.name === 'account') {
     screen = <Account email={email} onBack={() => selectTab(view.from)} onSignOut={handleSignOut} />;
+  } else if (view.name === 'explore') {
+    screen = <Explore onOpenPost={openShared} />;
   } else if (view.name === 'history') {
     screen = (
       <History

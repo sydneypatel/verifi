@@ -65,6 +65,14 @@ const server = createServer(async (req, res) => {
         return send(res, 500, { error: "Couldn't load the counts." });
       }
     }
+    if (params.get('explore')) {
+      try {
+        return send(res, 200, await checker.explore());
+      } catch (error) {
+        console.error(error);
+        return send(res, 500, { error: "Couldn't load Explore. Try again in a minute." });
+      }
+    }
     const tickers = params.get('tickers');
     if (!tickers) return send(res, 200, { ok: true, mode: fixtures ? 'demo' : 'live' });
     try {
@@ -92,6 +100,10 @@ const server = createServer(async (req, res) => {
     if (body.event === 'visit') {
       await checker.visit({ device, ref, referrer }).catch((error) => console.error(error));
       return send(res, 200, { ok: true });
+    }
+    if (body.event === 'share') {
+      const ok = await checker.share(body.hash);
+      return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "That check isn't saved, so it can't be shared." });
     }
     if ('image' in body) return send(res, 200, await checker.readScreenshot(body.image));
 

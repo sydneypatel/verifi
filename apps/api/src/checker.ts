@@ -33,6 +33,7 @@ import {
 import { createAlpacaFixtureFetch, createFinnhubFixtureFetch, createFixtureFetch } from '@verifi/check-core/fixtures';
 import { exp2Stats, nyMidnight, type Exp2Stats } from './stats';
 import { createSupabaseStore, hashPost, type CheckSource, type CheckStore } from './store';
+import { MARKET_SYMBOLS, cleanNews, cleanShared, isPostHash, marketCard, type ExploreFeed, type MarketCard, type NewsItem } from './explore';
 
 // Bump this whenever verdict logic or a data source changes, so saved results
 // from the old logic are recomputed instead of reused.
@@ -102,6 +103,10 @@ export interface Checker {
   visit(meta: { device: string | null; ref: string | null; referrer: string | null }): Promise<void>;
   /** Experiment 2 counts since a day (YYYY-MM-DD, New York time). Null without a database. */
   stats(since: string, exclude?: string[]): Promise<Exp2Stats | null>;
+  /** The Explore feed: market cards, news and shared posts. Parts that fail come back empty. */
+  explore(): Promise<ExploreFeed>;
+  /** Shares a saved post to Explore. False when no saved post has that id (or there's no database). */
+  share(hash: unknown): Promise<boolean>;
   describe(): string;
 }
 
@@ -243,12 +248,45 @@ export function createChecker({ fixtures, env }: CheckerOptions): Checker {
     return exp2Stats(data, { since, exclude });
   }
 
+  // News and market cards change slowly: one set of Finnhub calls per 5 minutes per warm instance.
+  const FEED_TTL_MS = 5 * 60 * 1000;
+  let feedCache: { at: number; market: MarketCard[]; news: NewsItem[] } | null = null;
+
+  async function marketAndNews(): Promise<{ market: MarketCard[]; news: NewsItem[] }> {
+    if (feedCache && Date.now() - feedCache.at < FEED_TTL_MS) return feedCache;
+    if (!finnhub || fixtures) return { market: [], news: [] };
+    const [news, ...quotes] = await Promise.all([
+      finnhub.marketNews().then((raw) => cleanNews(raw)).catch((error) => (console.error(error), [] as NewsItem[])),
+      ...MARKET_SYMBOLS.map((m) => finnhub.quote(m.symbol).then((q) => marketCard(m.symbol, m.label, q)).catch(() => null)),
+    ]);
+    const market = quotes.filter((q): q is MarketCard => q !== null);
+    // Cache only a full answer, so a failed call is retried on the next visit.
+    if (news.length && market.length) feedCache = { at: Date.now(), market, news };
+    return { market, news };
+  }
+
+  async function explore(): Promise<ExploreFeed> {
+    const [feed, rows] = await Promise.all([
+      marketAndNews(),
+      store ? store.sharedPosts(30).catch((error) => (console.error(error), [])) : Promise.resolve([]),
+    ]);
+    return { ...feed, posts: cleanShared(rows).slice(0, 20), updatedAt: new Date().toISOString() };
+  }
+
+  async function share(hash: unknown): Promise<boolean> {
+    if (!isPostHash(hash)) throw new InputError('Send the post id like {"event":"share","hash":"..."}');
+    if (!store) return false;
+    return store.sharePost(hash);
+  }
+
   return {
     check,
     readScreenshot,
     snapshots,
     visit,
     stats,
+    explore,
+    share,
     describe: () =>
       [
         `extractor: ${extractor.name}`,
