@@ -2,7 +2,7 @@ import type { CheckResult } from '@verifi/check-core';
 import type { HistoryEntry } from './storage';
 import { supabase } from './supabase';
 
-// Sign-in with an emailed code, and syncing history and followed tickers to the account.
+// Sign-in (username and password, or an emailed code), and syncing history and followed tickers to the account.
 // Sync is best-effort: if a call fails, the app keeps working from this device's copy.
 
 const MAX_HISTORY = 50;
@@ -31,6 +31,50 @@ export async function sendCode(email: string): Promise<void> {
 export async function verifyCode(email: string, code: string): Promise<void> {
   const { error } = await supabase.auth.verifyOtp({ email, token: code, type: 'email' });
   if (error) throw friendly(error, "Couldn't sign you in. Try again in a minute.");
+}
+
+// ---------- Username and password ----------
+// Supabase accounts need an email, so a username becomes a placeholder address on a domain
+// nobody receives mail at. No email is ever sent to it: "Confirm email" must be off in Supabase
+// (Authentication > Sign In / Providers > Email). The trade-off: a forgotten password can't be reset by email.
+
+const USERNAME_DOMAIN = 'users.getverifi.app';
+
+/** Lowercases and checks a username: 3-20 letters, numbers, dots or underscores. Null if it doesn't fit. */
+export function cleanUsername(raw: string): string | null {
+  const name = raw.trim().toLowerCase();
+  return /^[a-z0-9._]{3,20}$/.test(name) ? name : null;
+}
+
+/** What to show for the signed-in account: the username, or the email for older email-code accounts. */
+export function accountName(email: string | null): string | null {
+  if (!email) return null;
+  const suffix = `@${USERNAME_DOMAIN}`;
+  return email.endsWith(suffix) ? email.slice(0, -suffix.length) : email;
+}
+
+const MIN_PASSWORD = 8;
+
+export async function signInWithPassword(username: string, password: string): Promise<void> {
+  const { error } = await supabase.auth.signInWithPassword({ email: `${username}@${USERNAME_DOMAIN}`, password });
+  if (!error) return;
+  if (/invalid login credentials/i.test(error.message)) throw new Error('Wrong username or password.');
+  throw friendly(error, "Couldn't sign you in. Try again in a minute.");
+}
+
+export async function createAccount(username: string, password: string): Promise<void> {
+  if (password.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters for your password.`);
+  const { data, error } = await supabase.auth.signUp({ email: `${username}@${USERNAME_DOMAIN}`, password });
+  if (error) {
+    if (/already registered|already exists/i.test(error.message)) throw new Error('That username is taken. Try another.');
+    if (/password/i.test(error.message)) throw new Error(`Pick a stronger password (at least ${MIN_PASSWORD} characters).`);
+    throw friendly(error, "Couldn't create the account. Try again in a minute.");
+  }
+  // With "Confirm email" on, Supabase creates the user but returns no session.
+  if (!data.session) {
+    console.warn('Verifi: sign-up returned no session. Turn off "Confirm email" in Supabase Auth settings.');
+    throw new Error("Couldn't finish creating the account. Try again later.");
+  }
 }
 
 export async function signOut(): Promise<void> {
