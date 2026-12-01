@@ -9,16 +9,16 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 /*
-VOICE: calm, clear instructions for a 20-minute study session; nothing that hints at the answers.
-IDEA: a session sheet handed to a participant: their number, their tool, four posts to judge.
+VOICE: calm, clear instructions for a 15-20 minute study someone does on their own phone; nothing that hints at the answers.
+IDEA: a session sheet handed to a participant: their number, their tool, four posts to judge, answers typed right on the page.
 PICTURE: the post cards themselves, styled like social posts, with the claim to judge marked.
 COLOUR and TYPE: Verifi's own navy and teal on white; Inter, like the app.
-LAYOUT: one column; participant picker on top, then posts 1-3, then the free-choice post.
+LAYOUT: one column; participant and two quick questions on top, then posts 1-3, the free-choice post, and a send step.
 */
 :root{color-scheme:light dark;
 --bg:light-dark(#f8fafc,#0b1220);--card:light-dark(#fff,#131c2e);--ink:light-dark(#0f172a,#f1f5f9);--body:light-dark(#475569,#cbd5e1);
 --muted:light-dark(#64748b,#94a3b8);--line:light-dark(#e2e8f0,#24324a);--navy:light-dark(#1e3a5f,#c3d5ee);--primary:light-dark(#1e3a5f,#2b5080);
---teal:light-dark(#0f766e,#5eead4);--tealsoft:light-dark(#ccfbf1,#123f3b);--mark:light-dark(#fef3c7,#4a3a12);--chat:light-dark(#10a37f,#34d399)}
+--teal:light-dark(#0f766e,#5eead4);--tealsoft:light-dark(#ccfbf1,#123f3b);--mark:light-dark(#fef3c7,#4a3a12);--chat:light-dark(#10a37f,#34d399);--warn:light-dark(#92400e,#fcd34d)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -37,9 +37,10 @@ p{margin:0 0 10px;color:var(--body)}
 .steps{counter-reset:s;list-style:none;padding:0;margin:0 0 18px}
 .steps li{counter-increment:s;position:relative;padding:4px 0 4px 34px;color:var(--body)}
 .steps li::before{content:counter(s);position:absolute;left:0;top:4px;width:24px;height:24px;border-radius:50%;background:var(--tealsoft);color:var(--teal);font:700 13px/24px Inter,sans-serif;text-align:center}
-.post{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:0 0 18px}
+.post,.box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:0 0 18px}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px}
 .tag{font-size:13px;font-weight:700;color:var(--teal);background:var(--tealsoft);padding:3px 10px;border-radius:999px;white-space:nowrap}
+.tag.done{background:var(--teal);color:var(--card)}
 .tweet{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--bg)}
 .meta{display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:14px;color:var(--muted)}
 .av{width:36px;height:36px;border-radius:50%;background:var(--line);display:grid;place-items:center;font-weight:700;color:var(--muted);flex:none}
@@ -48,52 +49,72 @@ p{margin:0 0 10px;color:var(--body)}
 .stamp{margin-top:10px;font-size:14px;color:var(--muted)}
 .judge{font-size:14px;color:var(--body);margin:12px 0 0}
 .judge b{color:var(--ink)}
-.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;font:600 15px Inter,sans-serif;text-decoration:none;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--navy)}
 .btn.v{background:var(--primary);border-color:var(--primary);color:#fff}
 .btn.c{background:var(--chat);border-color:var(--chat);color:#fff}
+.btn.big{width:100%;font-size:16px;min-height:52px}
 .btn:focus-visible,.picks button:focus-visible{outline:3px solid #5eead4;outline-offset:2px}
-.qs{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--bg);border:1px dashed var(--line)}
-.qs ol{margin:0;padding-left:20px;color:var(--body);font-size:15px}
-.qs li{margin:3px 0}
-.note{font-size:13px;color:var(--muted);margin-top:8px}
+.step{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.step.locked{opacity:.45}
+.step.locked :is(a,button,input,textarea,label){pointer-events:none}
+.q{display:block;font-weight:600;font-size:15px;color:var(--ink);margin:0 0 8px}
+.q .n{color:var(--teal);margin-right:4px}
+.hint{font-size:13px;color:var(--muted);margin:6px 0 0}
+.money{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding-left:12px}
+.money span{color:var(--muted);font-weight:600}
+input[type=number],textarea{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.money input{border:0;background:transparent;width:120px}
+textarea{width:100%;min-height:76px;resize:vertical}
+input:focus-visible,textarea:focus-visible{outline:3px solid #5eead4;outline-offset:1px}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg label{position:relative}
+.seg input{position:absolute;opacity:0;inset:0;margin:0}
+.seg span{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-weight:600;font-size:15px;cursor:pointer}
+.seg input:checked+span{background:var(--primary);border-color:var(--primary);color:#fff}
+.seg input:focus-visible+span{outline:3px solid #5eead4;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:18px}
+.picked{font-size:14px;color:var(--teal);font-weight:600;margin:8px 0 0}
+.missing{font-size:14px;color:var(--warn);margin:10px 0}
+.out{font:13px/1.5 ui-monospace,Menlo,monospace;min-height:150px;margin-top:12px}
+.status{font-size:14px;color:var(--teal);font-weight:600;min-height:22px;margin:8px 0 0}
 details{margin-top:28px;border-top:1px solid var(--line);padding-top:14px;color:var(--body)}
 summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:44px;display:flex;align-items:center}
 details ol{padding-left:20px}
-.hide{display:none}
-@media(max-width:600px){.post{padding:14px}.tweet{padding:12px}}
+@media(max-width:600px){.post,.box{padding:14px}.tweet{padding:12px}}
 </style>
 </head>
 <body>
 <main class="wrap">
   <h1>Checking stock posts</h1>
-  <p class="lede">You'll read four real stock posts from X and decide whether the main claim in each one is accurate. There are no trick questions, and it takes about 20 minutes.</p>
+  <p class="lede">You'll read four real stock posts from X and decide whether the main claim in each one is accurate. There are no trick questions, and it takes about 15–20 minutes.</p>
+  <p>On posts 1–3, use only the tool shown for you: no Googling. Your answers stay on this page, in your browser, until you send them at the end.</p>
 
   <section class="who" aria-labelledby="who-label">
-    <label id="who-label">Your participant number (the moderator will tell you)</label>
+    <label id="who-label">Your participant number (it's in your link)</label>
     <div class="picks" id="picks"></div>
     <p class="arm" id="arm">Pick your number to see your tool.</p>
   </section>
 
-  <h2>How each post works</h2>
+  <h2>How it works</h2>
   <ol class="steps">
-    <li>Read the post. The highlighted part is the claim to judge.</li>
-    <li>Tell the moderator how much of a pretend $1,000 you'd put in this stock right now.</li>
+    <li>Answer the two quick questions below.</li>
+    <li>For each post, read it. The highlighted part is the claim to judge.</li>
+    <li>Before checking, type how much of a pretend $1,000 you'd put in that stock.</li>
     <li>Tap <b>Copy post</b>, open your tool, paste it in and read what it says.</li>
-    <li>Say whether the claim is <b>accurate</b>, <b>not accurate</b>, or you <b>can't tell</b>, and how sure you are from 1 to 5.</li>
-    <li>Say how much of the $1,000 you'd put in now.</li>
+    <li>Pick <b>accurate</b>, <b>not accurate</b> or <b>can't tell</b>, how sure you are, and how much you'd put in now.</li>
+    <li>At the bottom, tap <b>Send my answers</b> and text them back to the person who sent you this link.</li>
   </ol>
 
-  <div id="posts"></div>
+  <div id="form"></div>
 
   <details>
     <summary>For the moderator</summary>
     <ol>
-      <li>Check the two screening questions and note them on the "Exp 3 data" tab: do they invest (or plan to), and do they get stock ideas from Reddit, X or TikTok?</li>
-      <li>Pick their number above. Odd numbers use Verifi, even numbers use ChatGPT, on posts 1-3.</li>
-      <li>For each post, start a timer when they start reading, and type their answers into the yellow cells as they say them.</li>
-      <li>On post 4 they can use either tool. Write down which one they open first, and ask why.</li>
-      <li>Don't say whether an answer is right. At the end, thank them and ask which tool they'd use again.</li>
+      <li>Send each person their own link: getverifi.vercel.app/study.html#p01 through #p10. Odd numbers use Verifi on posts 1–3, even numbers use ChatGPT. Post 4 is their choice.</li>
+      <li>They answer on the page. It times each post (from first opening the tool to picking an answer) and records which tool they open first on post 4.</li>
+      <li>When they text back their answers, paste them to Claude or into the "Exp 3 data" tab.</li>
+      <li>If you run a session live, don't say whether an answer is right.</li>
     </ol>
   </details>
 </main>
@@ -116,75 +137,254 @@ details ol{padding-left:20px}
   const VERIFI = 'https://getverifi.vercel.app/';
   const CHATGPT = 'https://chatgpt.com/';
   const ASK = 'Is the main claim in this post accurate?\n\n';
+  const JUDGMENTS = ['Accurate', 'Not accurate', "Can't tell"];
+  const TOOL_NAME = { v: 'Verifi', c: 'ChatGPT' };
 
-  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const plain = (p) => `${p.before}${p.claim}${p.after}\n\n${p.time}`;
+  const pad = (n) => String(n).padStart(2, '0');
+  const blankPost = () => ({ before: '', judgment: '', conf: '', after: '', t0: null, t1: null, tool: '', why: '' });
+  const blank = () => ({ invests: '', social: '', comments: '', posts: Object.fromEntries(POSTS.map((p) => [p.id, blankPost()])) });
+
   let who = null;
+  let state = blank();
+  // 11 and 12 are test runs (#test, #test-chatgpt) for demos: not part of the study, and left out of the Exp 2 counts.
+  const TEST = { 11: 'v', 12: 'c' };
+  const label = (n) => (n === 11 ? 'TEST (Verifi)' : n === 12 ? 'TEST (ChatGPT)' : `P${pad(n)}`);
+  const armOf = (n) => TEST[n] ?? (n % 2 === 1 ? 'v' : 'c');
+  const refOf = (n) => (TEST[n] ? 'c3-test' : `c3-p${pad(n)}`);
+  const hashOf = (n) => (n === 11 ? '#test' : n === 12 ? '#test-chatgpt' : `#p${pad(n)}`);
+  const keyOf = (n) => `verifi.study.v1.${TEST[n] ? `test-${TEST[n]}` : `p${pad(n)}`}`;
+
+  // Saved in this browser only, so switching to the tool and back (or a reload) keeps the answers.
+  function load(n) {
+    try {
+      const raw = localStorage.getItem(keyOf(n));
+      if (raw) {
+        const saved = JSON.parse(raw);
+        const fresh = blank();
+        return { ...fresh, ...saved, posts: Object.fromEntries(POSTS.map((p) => [p.id, { ...blankPost(), ...(saved.posts?.[p.id] ?? {}) }])) };
+      }
+    } catch {}
+    return blank();
+  }
+  function save() {
+    if (who === null) return;
+    try { localStorage.setItem(keyOf(who), JSON.stringify(state)); } catch {}
+  }
 
   const picks = document.getElementById('picks');
-  picks.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" data-n="${i + 1}" aria-pressed="false">P${String(i + 1).padStart(2, '0')}</button>`).join('');
+  picks.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" data-n="${i + 1}" aria-pressed="false">P${pad(i + 1)}</button>`).join('');
 
-  function tool(kind, n, label) {
-    if (kind === 'v') return `<a class="btn v" href="${VERIFI}?ref=c3-p${String(n).padStart(2, '0')}" target="_blank" rel="noreferrer">${label || 'Open Verifi'}</a>`;
-    return `<a class="btn c" href="${CHATGPT}" target="_blank" rel="noreferrer">${label || 'Open ChatGPT'}</a>`;
+  const seg = (name, options, value, labels) => `<div class="seg" role="radiogroup">${options.map((o, i) =>
+    `<label><input type="radio" name="${name}" value="${esc(o)}"${value === o ? ' checked' : ''}><span>${esc(labels ? labels[i] : o)}</span></label>`).join('')}</div>`;
+  const money = (post, field, value) => `<span class="money"><span aria-hidden="true">$</span><input type="number" inputmode="numeric" min="0" max="1000" step="10" data-post="${post}" data-field="${field}" value="${esc(value)}" aria-label="Dollars of 1,000"></span>`;
+
+  function toolButtons(i, free) {
+    const open = (k) => k === 'v'
+      ? `<a class="btn v" href="${VERIFI}?ref=${refOf(who)}" target="_blank" rel="noreferrer" data-tool="v" data-i="${i}">Open Verifi</a>`
+      : `<a class="btn c" href="${CHATGPT}" target="_blank" rel="noreferrer" data-tool="c" data-i="${i}">Open ChatGPT</a>`;
+    if (free) return `<button class="btn" type="button" data-copy="${i}" data-kind="v">Copy post (for Verifi)</button><button class="btn" type="button" data-copy="${i}" data-kind="c">Copy post (for ChatGPT)</button>${open('v')}${open('c')}`;
+    const k = armOf(who);
+    return `<button class="btn" type="button" data-copy="${i}" data-kind="${k}">Copy post</button>${open(k)}`;
+  }
+
+  function postCard(p, i) {
+    const free = i === 3;
+    const a = state.posts[p.id];
+    return `<article class="post" aria-labelledby="h-${p.id}" data-card="${p.id}">
+      <div class="head"><h2 id="h-${p.id}">Post ${i + 1}</h2><span class="tag" data-tag="${p.id}">${free ? 'Use either tool' : 'Use your tool'}</span></div>
+      <div class="tweet">
+        <div class="meta"><span class="av" aria-hidden="true">${esc(p.name[0])}</span><span><b style="color:var(--ink)">${esc(p.name)}</b> · on X</span></div>
+        <div class="text">${esc(p.before)}<mark>${esc(p.claim)}</mark>${esc(p.after)}</div>
+        <div class="stamp">${esc(p.time)}</div>
+      </div>
+      <p class="judge">Claim to judge: <b>${esc(p.claim.replace(/,$/, ''))}</b></p>
+
+      <div class="step">
+        <span class="q"><span class="n">1.</span>Before checking: of a pretend $1,000, how much would you put in this stock?</span>
+        ${money(p.id, 'before', a.before)}
+      </div>
+
+      <div class="step" data-lock="tool-${p.id}">
+        <span class="q"><span class="n">2.</span>${free ? 'Pick either tool, copy the post into it, and read what it says.' : 'Copy the post into your tool and read what it says.'}</span>
+        <div class="acts">${toolButtons(i, free)}</div>
+        <p class="picked" data-picked="${p.id}"></p>
+        ${free ? `<div style="margin-top:12px"><span class="q">Why that tool?</span><textarea data-post="${p.id}" data-field="why" placeholder="A sentence is plenty">${esc(a.why)}</textarea></div>` : ''}
+      </div>
+
+      <div class="step" data-lock="judge-${p.id}">
+        <span class="q"><span class="n">3.</span>Is the claim accurate?</span>
+        ${seg(`${p.id}-judgment`, JUDGMENTS, a.judgment)}
+        <span class="q" style="margin-top:14px">How sure are you?</span>
+        ${seg(`${p.id}-conf`, ['1', '2', '3', '4', '5'], a.conf)}
+        <p class="hint">1 = guessing, 5 = certain</p>
+        <span class="q" style="margin-top:14px"><span class="n">4.</span>Now, how much of the $1,000 would you put in?</span>
+        ${money(p.id, 'after', a.after)}
+      </div>
+    </article>`;
   }
 
   function render() {
-    const arm = who === null ? null : who % 2 === 1 ? 'v' : 'c';
-    document.getElementById('arm').innerHTML = who === null
-      ? 'Pick your number to see your tool.'
-      : `P${String(who).padStart(2, '0')}: you'll use ${arm === 'v' ? 'Verifi' : 'ChatGPT'} on posts 1-3.<small>${arm === 'v' ? 'Paste the post into Verifi and tap Check claims.' : 'Paste the post into ChatGPT. The copied text starts with the question to ask.'}</small>`;
     for (const b of picks.querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === who));
+    const armEl = document.getElementById('arm');
+    const form = document.getElementById('form');
+    if (who === null) {
+      armEl.innerHTML = 'Pick your number to see your tool.';
+      form.innerHTML = '';
+      return;
+    }
+    const k = armOf(who);
+    armEl.innerHTML = `${TEST[who] ? 'Test run: answers here aren\u2019t part of the study. ' : ''}${label(who)}: you'll use ${TOOL_NAME[k]} on posts 1–3.<small>${k === 'v' ? 'Paste the post into Verifi and tap Check claims.' : 'Paste the post into ChatGPT. The copied text starts with the question to ask.'}</small>`;
+    form.innerHTML = `
+      <section class="box" aria-labelledby="h-start">
+        <h2 id="h-start" style="margin-bottom:12px">Two quick questions</h2>
+        <span class="q">Do you invest in stocks, or plan to?</span>
+        ${seg('invests', ['Yes', 'No'], state.invests)}
+        <span class="q" style="margin-top:14px">Do you get stock ideas from Reddit, X or TikTok?</span>
+        ${seg('social', ['Yes', 'No'], state.social)}
+      </section>
+      ${POSTS.map(postCard).join('')}
+      <section class="box" aria-labelledby="h-end">
+        <h2 id="h-end" style="margin-bottom:12px">Last step</h2>
+        <span class="q">Which tool would you use again, and why? Anything confusing?</span>
+        <textarea data-field="comments" placeholder="Optional">${esc(state.comments)}</textarea>
+        <p class="missing" id="missing"></p>
+        <button class="btn v big" type="button" id="send">Send my answers</button>
+        <p class="status" id="status" role="status"></p>
+        <p class="hint">If sending doesn't work, copy the text below and paste it in a text message.</p>
+        <textarea class="out" id="out" readonly aria-label="Your answers as text"></textarea>
+      </section>`;
+    refresh();
+  }
 
-    document.getElementById('posts').innerHTML = POSTS.map((p, i) => {
-      const free = i === 3;
-      const acts = who === null
-        ? '<p class="note">Pick your participant number above to see your tool.</p>'
-        : free
-          ? `<button class="btn" type="button" data-copy="${i}" data-kind="v">Copy post (for Verifi)</button><button class="btn" type="button" data-copy="${i}" data-kind="c">Copy post (for ChatGPT)</button>${tool('v', who)}${tool('c', who)}`
-          : `<button class="btn" type="button" data-copy="${i}" data-kind="${arm}">Copy post</button>${tool(arm, who)}`;
-      return `<article class="post" aria-labelledby="h-${p.id}">
-        <div class="head"><h2 id="h-${p.id}">Post ${i + 1}</h2><span class="tag">${free ? 'Use either tool' : 'Use your tool'}</span></div>
-        <div class="tweet">
-          <div class="meta"><span class="av" aria-hidden="true">${esc(p.name[0])}</span><span><b style="color:var(--ink)">${esc(p.name)}</b> · on X</span></div>
-          <div class="text">${esc(p.before)}<mark>${esc(p.claim)}</mark>${esc(p.after)}</div>
-          <div class="stamp">${esc(p.time)}</div>
-        </div>
-        <p class="judge">Claim to judge: <b>${esc(p.claim.replace(/,$/, ''))}</b></p>
-        <div class="acts">${acts}</div>
-        <div class="qs"><ol>
-          <li>Before checking: of a pretend $1,000, how much would you put in this stock?</li>
-          <li>${free ? 'Which tool do you want to use? Open it and check the post.' : 'Check the post with your tool.'}</li>
-          <li>Is the claim accurate, not accurate, or can't you tell? How sure are you, 1 to 5?</li>
-          <li>Now, how much of the $1,000 would you put in?</li>
-        </ol></div>
-      </article>`;
-    }).join('');
+  const secs = (a) => (a.t0 && a.t1 && a.t1 >= a.t0 ? Math.round((a.t1 - a.t0) / 1000) : null);
+  const postDone = (p, i) => {
+    const a = state.posts[p.id];
+    return a.before !== '' && a.judgment && a.conf && a.after !== '' && (i < 3 || a.tool);
+  };
+
+  function summary() {
+    const k = armOf(who);
+    const v = (x) => (x === '' || x == null ? '—' : x);
+    const lines = [
+      `Verifi study answers · ${label(who)} · ${TOOL_NAME[k]} on posts 1-3`,
+      `Invests or plans to: ${v(state.invests)} · Stock ideas from Reddit/X/TikTok: ${v(state.social)}`,
+    ];
+    POSTS.forEach((p, i) => {
+      const a = state.posts[p.id];
+      const s = secs(a);
+      const tool = i === 3 ? `tool ${v(TOOL_NAME[a.tool])}${a.why.trim() ? ` (why: ${a.why.trim().replace(/\s+/g, ' ')})` : ''} · ` : '';
+      lines.push(`Post ${i + 1}: ${tool}before $${v(a.before)} · ${v(a.judgment)} · sure ${a.conf ? `${a.conf}/5` : '—'} · after $${v(a.after)} · ${s === null ? '—' : `${s} s`}`);
+    });
+    lines.push(`Comments: ${state.comments.trim() ? state.comments.trim().replace(/\s+/g, ' ') : '—'}`);
+    lines.push(`Sent ${new Date().toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' })}`);
+    return lines.join('\n');
+  }
+
+  function refresh() {
+    if (who === null) return;
+    const missing = [];
+    if (!state.invests || !state.social) missing.push('the two quick questions');
+    POSTS.forEach((p, i) => {
+      const a = state.posts[p.id];
+      const toolOpen = Boolean(a.t0);
+      document.querySelector(`[data-lock="tool-${p.id}"]`)?.classList.toggle('locked', a.before === '');
+      document.querySelector(`[data-lock="judge-${p.id}"]`)?.classList.toggle('locked', !toolOpen);
+      const picked = document.querySelector(`[data-picked="${p.id}"]`);
+      if (picked) picked.textContent = a.before === '' ? 'Answer question 1 first.' : i === 3 && a.tool ? `First tool opened: ${TOOL_NAME[a.tool]}` : toolOpen ? 'Tool opened. Answer below when you’re ready.' : '';
+      const tag = document.querySelector(`[data-tag="${p.id}"]`);
+      const done = postDone(p, i);
+      if (tag) { tag.classList.toggle('done', Boolean(done)); tag.textContent = done ? 'Done' : i === 3 ? 'Use either tool' : 'Use your tool'; }
+      if (!done) missing.push(`post ${i + 1}`);
+    });
+    const m = document.getElementById('missing');
+    if (m) m.textContent = missing.length ? `Still to answer: ${missing.join(', ')}.` : '';
+    const out = document.getElementById('out');
+    if (out) out.value = summary();
+  }
+
+  function startTimer(i, kind) {
+    const a = state.posts[POSTS[i].id];
+    if (!a.t0) a.t0 = Date.now();
+    if (i === 3 && !a.tool && kind) a.tool = kind;
+    save();
+    refresh();
+  }
+
+  function choose(n) {
+    who = n;
+    state = load(n);
+    try { history.replaceState(null, '', hashOf(n)); } catch {}
+    render();
   }
 
   picks.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-n]');
-    if (!b) return;
-    who = Number(b.dataset.n);
-    try { history.replaceState(null, '', `#p${String(who).padStart(2, '0')}`); } catch {}
-    render();
+    if (b) choose(Number(b.dataset.n));
   });
 
-  document.getElementById('posts').addEventListener('click', async (e) => {
-    const b = e.target.closest('button[data-copy]');
-    if (!b) return;
-    const p = POSTS[Number(b.dataset.copy)];
-    const text = (b.dataset.kind === 'c' ? ASK : '') + plain(p);
-    const label = b.textContent;
-    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
-    catch { b.textContent = 'Select and copy the post above'; }
-    setTimeout(() => { b.textContent = label; }, 1800);
+  const form = document.getElementById('form');
+  form.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.matches('[data-field]') && el.type !== 'radio') {
+      const field = el.dataset.field;
+      if (el.dataset.post) {
+        let val = el.value;
+        if (el.type === 'number' && val !== '') val = String(Math.max(0, Math.min(1000, Math.round(Number(val)))));
+        state.posts[el.dataset.post][field] = val;
+      } else state[field] = el.value;
+      save();
+      refresh();
+    }
+  });
+  form.addEventListener('change', (e) => {
+    const el = e.target;
+    // Show the capped amount (0 to 1,000) in the box once they leave it.
+    if (el.type === 'number' && el.dataset.post && el.value !== '') { el.value = state.posts[el.dataset.post][el.dataset.field]; return; }
+    if (el.type !== 'radio') return;
+    const [scope, field] = el.name.includes('-') ? el.name.split('-') : [null, el.name];
+    if (scope) {
+      const a = state.posts[scope];
+      a[field] = el.value;
+      if (field === 'judgment' && !a.t1) a.t1 = Date.now();
+    } else state[field] = el.value;
+    save();
+    refresh();
+  });
+  form.addEventListener('click', async (e) => {
+    const copy = e.target.closest('button[data-copy]');
+    if (copy) {
+      const i = Number(copy.dataset.copy);
+      const text = (copy.dataset.kind === 'c' ? ASK : '') + plain(POSTS[i]);
+      const label = copy.textContent;
+      try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; }
+      catch { copy.textContent = 'Select and copy the post above'; }
+      setTimeout(() => { copy.textContent = label; }, 1800);
+      startTimer(i, copy.dataset.kind);
+      return;
+    }
+    const open = e.target.closest('a[data-tool]');
+    if (open) { startTimer(Number(open.dataset.i), open.dataset.tool); return; }
+    if (e.target.closest('#send')) {
+      const text = summary();
+      const status = document.getElementById('status');
+      document.getElementById('out').value = text;
+      try {
+        if (navigator.share) { await navigator.share({ text }); status.textContent = 'Sent. Thank you!'; return; }
+      } catch (err) { if (err && err.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(text); status.textContent = 'Copied. Paste it in a text to the person who sent you this link. Thank you!'; }
+      catch { status.textContent = 'Copy the text below and paste it in a text message.'; }
+    }
   });
 
   const fromHash = () => {
-    const m = location.hash.match(/^#p(\d{2})$/);
-    if (m && Number(m[1]) >= 1 && Number(m[1]) <= 10) who = Number(m[1]);
-    render();
+    const h = location.hash.toLowerCase();
+    const m = h.match(/^#p(\d{2})$/);
+    if (h === '#test') choose(11);
+    else if (h === '#test-chatgpt') choose(12);
+    else if (m && Number(m[1]) >= 1 && Number(m[1]) <= 10) choose(Number(m[1]));
+    else render();
   };
   window.addEventListener('hashchange', fromHash);
   fromHash();
