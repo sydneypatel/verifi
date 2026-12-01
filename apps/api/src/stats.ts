@@ -6,7 +6,8 @@ import type { ActivityRow } from './store';
 //   ...&exclude=<device id>,<device id>                     also leave out these devices
 //
 // Left out automatically: devices that were already checking before `since` (the team's own phones),
-// devices that opened a ?ref=team link, and test devices tagged "exp1-..." or "test-...".
+// devices that opened a ?ref=team link, Exp 3 participants (?ref=c3-...), and test devices tagged
+// "exp1-..." or "test-...".
 // Nothing returned identifies a person or a post: counts only.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -68,7 +69,8 @@ export function exp2Stats(
   const tagged = new Set<string>();
   for (const row of [...data.visits, ...data.checks]) {
     if (!row.device) continue;
-    if (TEST_DEVICE.test(row.device) || row.ref === 'team') tagged.add(row.device);
+    // Team phones (?ref=team), test runs, and Exp 3 participants (?ref=c3-...) aren't Exp 2 readers.
+    if (TEST_DEVICE.test(row.device) || row.ref === 'team' || row.ref?.startsWith('c3-')) tagged.add(row.device);
   }
   const excluded = (device: string | null) => !!device && (team.has(device) || tagged.has(device) || listed.has(device));
 

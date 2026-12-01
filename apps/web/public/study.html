@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verifi study session</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: calm, clear instructions for a 20-minute study session; nothing that hints at the answers.
+IDEA: a session sheet handed to a participant: their number, their tool, four posts to judge.
+PICTURE: the post cards themselves, styled like social posts, with the claim to judge marked.
+COLOUR and TYPE: Verifi's own navy and teal on white; Inter, like the app.
+LAYOUT: one column; participant picker on top, then posts 1-3, then the free-choice post.
+*/
+:root{color-scheme:light dark;
+--bg:light-dark(#f8fafc,#0b1220);--card:light-dark(#fff,#131c2e);--ink:light-dark(#0f172a,#f1f5f9);--body:light-dark(#475569,#cbd5e1);
+--muted:light-dark(#64748b,#94a3b8);--line:light-dark(#e2e8f0,#24324a);--navy:light-dark(#1e3a5f,#c3d5ee);--primary:light-dark(#1e3a5f,#2b5080);
+--teal:light-dark(#0f766e,#5eead4);--tealsoft:light-dark(#ccfbf1,#123f3b);--mark:light-dark(#fef3c7,#4a3a12);--chat:light-dark(#10a37f,#34d399)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(20px,4vw,40px) max(4vw,16px) 56px}
+h1{font-size:clamp(26px,5vw,34px);line-height:1.1;margin:0 0 6px;letter-spacing:-.02em;text-wrap:balance;color:var(--navy)}
+h2{font-size:20px;margin:0;color:var(--navy)}
+p{margin:0 0 10px;color:var(--body)}
+.lede{font-size:17px}
+.who{background:var(--primary);color:#fff;border-radius:18px;padding:18px;margin:20px 0 24px}
+.who label{font-weight:600;font-size:14px;color:#dbe7f5}
+.picks{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+.picks button{min-width:52px;height:44px;border-radius:12px;border:1px solid #ffffff40;background:#ffffff14;color:#fff;font:600 15px Inter,sans-serif;cursor:pointer}
+.picks button[aria-pressed=true]{background:#5eead4;color:#0f2a2a;border-color:#5eead4}
+.who p.arm{font-size:18px;font-weight:700;margin:0;color:#fff}
+.arm small{display:block;font-weight:500;font-size:14px;color:#dbe7f5}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0 0 18px}
+.steps li{counter-increment:s;position:relative;padding:4px 0 4px 34px;color:var(--body)}
+.steps li::before{content:counter(s);position:absolute;left:0;top:4px;width:24px;height:24px;border-radius:50%;background:var(--tealsoft);color:var(--teal);font:700 13px/24px Inter,sans-serif;text-align:center}
+.post{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin:0 0 18px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px}
+.tag{font-size:13px;font-weight:700;color:var(--teal);background:var(--tealsoft);padding:3px 10px;border-radius:999px;white-space:nowrap}
+.tweet{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--bg)}
+.meta{display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:14px;color:var(--muted)}
+.av{width:36px;height:36px;border-radius:50%;background:var(--line);display:grid;place-items:center;font-weight:700;color:var(--muted);flex:none}
+.text{white-space:pre-line;color:var(--ink);font-size:15.5px;overflow-wrap:anywhere}
+.text mark{background:var(--mark);color:inherit;padding:0 2px;border-radius:3px}
+.stamp{margin-top:10px;font-size:14px;color:var(--muted)}
+.judge{font-size:14px;color:var(--body);margin:12px 0 0}
+.judge b{color:var(--ink)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;font:600 15px Inter,sans-serif;text-decoration:none;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--navy)}
+.btn.v{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.c{background:var(--chat);border-color:var(--chat);color:#fff}
+.btn:focus-visible,.picks button:focus-visible{outline:3px solid #5eead4;outline-offset:2px}
+.qs{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--bg);border:1px dashed var(--line)}
+.qs ol{margin:0;padding-left:20px;color:var(--body);font-size:15px}
+.qs li{margin:3px 0}
+.note{font-size:13px;color:var(--muted);margin-top:8px}
+details{margin-top:28px;border-top:1px solid var(--line);padding-top:14px;color:var(--body)}
+summary{cursor:pointer;font-weight:600;color:var(--navy);min-height:44px;display:flex;align-items:center}
+details ol{padding-left:20px}
+.hide{display:none}
+@media(max-width:600px){.post{padding:14px}.tweet{padding:12px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>Checking stock posts</h1>
+  <p class="lede">You'll read four real stock posts from X and decide whether the main claim in each one is accurate. There are no trick questions, and it takes about 20 minutes.</p>
+
+  <section class="who" aria-labelledby="who-label">
+    <label id="who-label">Your participant number (the moderator will tell you)</label>
+    <div class="picks" id="picks"></div>
+    <p class="arm" id="arm">Pick your number to see your tool.</p>
+  </section>
+
+  <h2>How each post works</h2>
+  <ol class="steps">
+    <li>Read the post. The highlighted part is the claim to judge.</li>
+    <li>Tell the moderator how much of a pretend $1,000 you'd put in this stock right now.</li>
+    <li>Tap <b>Copy post</b>, open your tool, paste it in and read what it says.</li>
+    <li>Say whether the claim is <b>accurate</b>, <b>not accurate</b>, or you <b>can't tell</b>, and how sure you are from 1 to 5.</li>
+    <li>Say how much of the $1,000 you'd put in now.</li>
+  </ol>
+
+  <div id="posts"></div>
+
+  <details>
+    <summary>For the moderator</summary>
+    <ol>
+      <li>Check the two screening questions and note them on the "Exp 3 data" tab: do they invest (or plan to), and do they get stock ideas from Reddit, X or TikTok?</li>
+      <li>Pick their number above. Odd numbers use Verifi, even numbers use ChatGPT, on posts 1-3.</li>
+      <li>For each post, start a timer when they start reading, and type their answers into the yellow cells as they say them.</li>
+      <li>On post 4 they can use either tool. Write down which one they open first, and ask why.</li>
+      <li>Don't say whether an answer is right. At the end, thank them and ask which tool they'd use again.</li>
+    </ol>
+  </details>
+</main>
+<script>
+{
+  const POSTS = [
+    { id: 'P1', name: 'Value Investing Edge', time: '11:27 PM · Nov 10, 2026',
+      before: 'We are getting closer to a market bottom.\n\nThe next rebound will be VIOLENT for these 10 stocks.\n\n1. $VST | One of the largest U.S. power producers, benefiting from surging AI data center electricity demand. ',
+      claim: 'Q3 2026 revenue jumped 28% YoY to $6.35B.', after: '' },
+    { id: 'P2', name: 'Tickeron', time: '4:50 PM · Nov 9, 2026',
+      before: '+108% upside: $BRIA $1.32 to $2.75. ', claim: 'Up 16.67% today.',
+      after: ' Revenue growth, geographic and brand expansion, near-breakeven results. Single analyst. Target, not a promise. #Consumer #Stocks' },
+    { id: 'P3', name: 'KawzInvests', time: '4:28 PM · Nov 10, 2026',
+      before: '$CRWV reported Q3 today. ', claim: 'Revenue was $3.66B, up 168% from a year ago.',
+      after: '\n\nOn growth, CEO Michael Intrator called it "a breakout quarter." Revenue rose more than $1B from Q2 and backlog reached $132.5B, up from $55.6B a year ago.' },
+    { id: 'P4', name: 'Bull Theory', time: '11:14 AM · Oct 30, 2026',
+      before: '🚨 Massive CRASH in AI Stocks in the Last 48 Hours\n\nGoogle: Reported 25% yearly revenue growth, but its free cash flow turned negative by $9.1 billion against expectations of a breakeven.\n\n',
+      claim: 'Nearly $500 BILLION was wiped out from its market value in a single day,', after: ' one of its biggest one day declines in history.' },
+  ];
+  const VERIFI = 'https://getverifi.vercel.app/';
+  const CHATGPT = 'https://chatgpt.com/';
+  const ASK = 'Is the main claim in this post accurate?\n\n';
+
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const plain = (p) => `${p.before}${p.claim}${p.after}\n\n${p.time}`;
+  let who = null;
+
+  const picks = document.getElementById('picks');
+  picks.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" data-n="${i + 1}" aria-pressed="false">P${String(i + 1).padStart(2, '0')}</button>`).join('');
+
+  function tool(kind, n, label) {
+    if (kind === 'v') return `<a class="btn v" href="${VERIFI}?ref=c3-p${String(n).padStart(2, '0')}" target="_blank" rel="noreferrer">${label || 'Open Verifi'}</a>`;
+    return `<a class="btn c" href="${CHATGPT}" target="_blank" rel="noreferrer">${label || 'Open ChatGPT'}</a>`;
+  }
+
+  function render() {
+    const arm = who === null ? null : who % 2 === 1 ? 'v' : 'c';
+    document.getElementById('arm').innerHTML = who === null
+      ? 'Pick your number to see your tool.'
+      : `P${String(who).padStart(2, '0')}: you'll use ${arm === 'v' ? 'Verifi' : 'ChatGPT'} on posts 1-3.<small>${arm === 'v' ? 'Paste the post into Verifi and tap Check claims.' : 'Paste the post into ChatGPT. The copied text starts with the question to ask.'}</small>`;
+    for (const b of picks.querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === who));
+
+    document.getElementById('posts').innerHTML = POSTS.map((p, i) => {
+      const free = i === 3;
+      const acts = who === null
+        ? '<p class="note">Pick your participant number above to see your tool.</p>'
+        : free
+          ? `<button class="btn" type="button" data-copy="${i}" data-kind="v">Copy post (for Verifi)</button><button class="btn" type="button" data-copy="${i}" data-kind="c">Copy post (for ChatGPT)</button>${tool('v', who)}${tool('c', who)}`
+          : `<button class="btn" type="button" data-copy="${i}" data-kind="${arm}">Copy post</button>${tool(arm, who)}`;
+      return `<article class="post" aria-labelledby="h-${p.id}">
+        <div class="head"><h2 id="h-${p.id}">Post ${i + 1}</h2><span class="tag">${free ? 'Use either tool' : 'Use your tool'}</span></div>
+        <div class="tweet">
+          <div class="meta"><span class="av" aria-hidden="true">${esc(p.name[0])}</span><span><b style="color:var(--ink)">${esc(p.name)}</b> · on X</span></div>
+          <div class="text">${esc(p.before)}<mark>${esc(p.claim)}</mark>${esc(p.after)}</div>
+          <div class="stamp">${esc(p.time)}</div>
+        </div>
+        <p class="judge">Claim to judge: <b>${esc(p.claim.replace(/,$/, ''))}</b></p>
+        <div class="acts">${acts}</div>
+        <div class="qs"><ol>
+          <li>Before checking: of a pretend $1,000, how much would you put in this stock?</li>
+          <li>${free ? 'Which tool do you want to use? Open it and check the post.' : 'Check the post with your tool.'}</li>
+          <li>Is the claim accurate, not accurate, or can't you tell? How sure are you, 1 to 5?</li>
+          <li>Now, how much of the $1,000 would you put in?</li>
+        </ol></div>
+      </article>`;
+    }).join('');
+  }
+
+  picks.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-n]');
+    if (!b) return;
+    who = Number(b.dataset.n);
+    try { history.replaceState(null, '', `#p${String(who).padStart(2, '0')}`); } catch {}
+    render();
+  });
+
+  document.getElementById('posts').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-copy]');
+    if (!b) return;
+    const p = POSTS[Number(b.dataset.copy)];
+    const text = (b.dataset.kind === 'c' ? ASK : '') + plain(p);
+    const label = b.textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Select and copy the post above'; }
+    setTimeout(() => { b.textContent = label; }, 1800);
+  });
+
+  const fromHash = () => {
+    const m = location.hash.match(/^#p(\d{2})$/);
+    if (m && Number(m[1]) >= 1 && Number(m[1]) <= 10) who = Number(m[1]);
+    render();
+  };
+  window.addEventListener('hashchange', fromHash);
+  fromHash();
+}
+</script>
+</body>
+</html>

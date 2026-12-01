@@ -62,6 +62,7 @@ describe('Experiment 2 counts', () => {
           check('exp1-partB-retest-1130', '2026-11-30T01:19:00Z'),
           check('reader-aaaa1', '2026-11-21T16:00:00Z'),
           check('listed-bbbb2', '2026-11-22T16:00:00Z'),
+          check('study-cccc3', '2026-11-30T16:00:00Z', 'p1', { ref: 'c3-p01' }),
         ],
         visits: [],
         firstSeen: { 'team-phone-1': '2026-11-01T12:00:00Z' },
@@ -69,7 +70,7 @@ describe('Experiment 2 counts', () => {
       { since: '2026-11-20', until: new Date('2026-11-30T12:00:00Z'), exclude: ['listed-bbbb2'] },
     );
     expect(stats.totals.checkingDevices).toBe(1);
-    expect(stats.excluded).toMatchObject({ teamDevices: 1, taggedDevices: 1, listedDevices: 1, checksLeftOut: 3 });
+    expect(stats.excluded).toMatchObject({ teamDevices: 1, taggedDevices: 2, listedDevices: 1, checksLeftOut: 4 });
   });
 
   it('counts a return only for a different post, 1 hour to 7 days after the first check', () => {

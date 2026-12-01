@@ -3795,7 +3795,7 @@ function exp2Stats(data, options) {
   const tagged = /* @__PURE__ */ new Set();
   for (const row of [...data.visits, ...data.checks]) {
     if (!row.device) continue;
-    if (TEST_DEVICE.test(row.device) || row.ref === "team") tagged.add(row.device);
+    if (TEST_DEVICE.test(row.device) || row.ref === "team" || row.ref?.startsWith("c3-")) tagged.add(row.device);
   }
   const excluded = (device) => !!device && (team.has(device) || tagged.has(device) || listed.has(device));
   const checks = data.checks.filter((c) => !excluded(c.device));
@@ -4215,7 +4215,8 @@ async function handler(req, res) {
       } catch (error) {
         if (error instanceof InputError) return send(res, 400, { error: error.message });
         console.error(error);
-        return send(res, 500, { error: "Couldn't load the counts. Try again in a minute." });
+        const detail = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+        return send(res, 500, { error: "Couldn't load the counts. Try again in a minute.", detail });
       }
     }
     if (!tickers) return send(res, 200, { ok: true, mode: demo ? "demo" : "live" });

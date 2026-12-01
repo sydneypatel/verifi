@@ -107,7 +107,9 @@ export default async function handler(req: VercelRequest, res: ServerResponse): 
       } catch (error) {
         if (error instanceof InputError) return send(res, 400, { error: error.message });
         console.error(error);
-        return send(res, 500, { error: "Couldn't load the counts. Try again in a minute." });
+        // Counts only, so the database's error text is safe to show and saves a trip to the logs.
+        const detail = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+        return send(res, 500, { error: "Couldn't load the counts. Try again in a minute.", detail });
       }
     }
 
