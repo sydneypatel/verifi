@@ -65,7 +65,14 @@ interface TickerRow {
 export interface SecClientOptions {
   userAgent: string;
   fetch?: FetchLike;
+  /** Pauses before each retry of a failed SEC request. Default: two retries, 0.4 s then 1.2 s. */
+  retryDelaysMs?: number[];
 }
+
+/** Worth trying again: the SEC rate-limited us (429) or had a server error (5xx). */
+const RETRYABLE = (status: number) => status === 429 || status >= 500;
+const DEFAULT_RETRY_DELAYS_MS = [400, 1200];
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class SecClient {
   private fetchImpl: FetchLike;
@@ -76,19 +83,40 @@ export class SecClient {
     this.fetchImpl = options.fetch ?? (globalThis.fetch as unknown as FetchLike);
   }
 
+  /**
+   * One SEC request, retried when the network drops or the SEC answers 429 or 5xx.
+   * A single blip used to turn a checkable claim into "Couldn't reach the data source"
+   * (Exp 3, Dec 1: the Vistra post, for 3 of 5 Verifi participants).
+   */
+  private async request(url: string, accept: string): Promise<Awaited<ReturnType<FetchLike>> | null> {
+    const delays = this.options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      let res: Awaited<ReturnType<FetchLike>> | null = null;
+      let failure: unknown = null;
+      try {
+        res = await this.fetchImpl(url, { headers: { 'User-Agent': this.options.userAgent, Accept: accept } });
+      } catch (error) {
+        failure = error;
+      }
+      if (res && res.status === 404) return null;
+      if (res && res.ok) return res;
+      const retryable = failure !== null || (res !== null && RETRYABLE(res.status));
+      if (!retryable || attempt >= delays.length) {
+        if (failure) throw failure;
+        throw new Error(`SEC request failed (${res?.status}) for ${url}`);
+      }
+      await pause(delays[attempt]!);
+    }
+  }
+
   private async getJson(url: string): Promise<unknown | null> {
-    const res = await this.fetchImpl(url, {
-      headers: { 'User-Agent': this.options.userAgent, Accept: 'application/json' },
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`SEC request failed (${res.status}) for ${url}`);
-    return res.json();
+    const res = await this.request(url, 'application/json');
+    return res ? res.json() : null;
   }
 
   private async getRaw(url: string): Promise<string | null> {
-    const res = await this.fetchImpl(url, { headers: { 'User-Agent': this.options.userAgent, Accept: 'text/html,text/plain' } });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`SEC request failed (${res.status}) for ${url}`);
+    const res = await this.request(url, 'text/html,text/plain');
+    if (!res) return null;
     if (!res.text) throw new Error('This fetch cannot read documents.');
     return res.text();
   }

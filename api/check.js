@@ -656,6 +656,9 @@ function createFinnhubMarketSource({ finnhub, now = () => /* @__PURE__ */ new Da
 }
 
 // ../../packages/check-core/src/sources/sec/client.ts
+var RETRYABLE = (status) => status === 429 || status >= 500;
+var DEFAULT_RETRY_DELAYS_MS = [400, 1200];
+var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var SecClient = class {
   constructor(options) {
     this.options = options;
@@ -664,18 +667,38 @@ var SecClient = class {
   fetchImpl;
   tickers = null;
   facts = /* @__PURE__ */ new Map();
+  /**
+   * One SEC request, retried when the network drops or the SEC answers 429 or 5xx.
+   * A single blip used to turn a checkable claim into "Couldn't reach the data source"
+   * (Exp 3, Dec 1: the Vistra post, for 3 of 5 Verifi participants).
+   */
+  async request(url, accept) {
+    const delays = this.options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      let res = null;
+      let failure = null;
+      try {
+        res = await this.fetchImpl(url, { headers: { "User-Agent": this.options.userAgent, Accept: accept } });
+      } catch (error) {
+        failure = error;
+      }
+      if (res && res.status === 404) return null;
+      if (res && res.ok) return res;
+      const retryable = failure !== null || res !== null && RETRYABLE(res.status);
+      if (!retryable || attempt >= delays.length) {
+        if (failure) throw failure;
+        throw new Error(`SEC request failed (${res?.status}) for ${url}`);
+      }
+      await pause(delays[attempt]);
+    }
+  }
   async getJson(url) {
-    const res = await this.fetchImpl(url, {
-      headers: { "User-Agent": this.options.userAgent, Accept: "application/json" }
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`SEC request failed (${res.status}) for ${url}`);
-    return res.json();
+    const res = await this.request(url, "application/json");
+    return res ? res.json() : null;
   }
   async getRaw(url) {
-    const res = await this.fetchImpl(url, { headers: { "User-Agent": this.options.userAgent, Accept: "text/html,text/plain" } });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`SEC request failed (${res.status}) for ${url}`);
+    const res = await this.request(url, "text/html,text/plain");
+    if (!res) return null;
     if (!res.text) throw new Error("This fetch cannot read documents.");
     return res.text();
   }
